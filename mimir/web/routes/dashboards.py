@@ -6,10 +6,11 @@ load-more endpoint (`api_recent` in `api.py`) consume it; the latter
 imports it from here.
 """
 
+import hashlib
 from datetime import UTC, datetime, timedelta
 from urllib.parse import unquote
 
-from flask import abort, redirect, render_template, request, url_for
+from flask import Response, abort, redirect, render_template, request, url_for
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
@@ -61,10 +62,17 @@ from mimir.subsystems_dashboard.recent import (
 )
 from mimir.threading import active_threads
 from mimir.web._blueprint import bp_web
-from mimir.web.filters import _relative_time
+from mimir.web.filters import (
+    _clean_subject_filter,
+    _pull_label,
+    _redact_subject_addresses,
+    _relative_time,
+    _release_label,
+)
 from mimir.web.routes.search import SEARCH_QUERY_MAX_LEN, SEARCH_QUERY_MIN_LEN
 from mimir.web.urls import (
     _get_inbox_or_404,
+    _not_modified,
     _site_base,
     _year_decade_groups,
 )
@@ -283,7 +291,7 @@ def inbox_dashboard(inbox_name: str):
     year_decades: list[tuple[int, list[int]]] = []
     if stats and stats.first_date and stats.last_date:
         year_decades = _year_decade_groups(stats.first_date.year, stats.last_date.year)
-    return render_template(
+    body = render_template(
         "inbox.html",
         inbox_name=inbox.name,
         current_inbox=inbox.name,
@@ -304,6 +312,78 @@ def inbox_dashboard(inbox_name: str):
         canonical_url=base + inbox_path(inbox.name),
         page_json_ld=page_json_ld,
         lifecycle_status_by_id=lifecycle_status_by_id,
+        week_description=_week_description(inbox.name, spark, active, pulls, stable),
+    )
+    # A digest of the rendered body: every section is a cache read or a
+    # cheap uncached listing, so a 304 has no render worth skipping, and
+    # digesting the bytes makes every input (data, allowlist, render cap,
+    # site base, base-template globals) a validator input by construction.
+    # Same shape and reasoning as the maintainer profile (#1285).
+    etag = hashlib.blake2s(body.encode(), digest_size=16).hexdigest()
+    if (cached := _not_modified(etag)) is not None:
+        return cached
+    response = Response(body)
+    response.set_etag(etag)
+    return response
+
+
+# Google truncates snippets around here; the description is built to fit.
+DESCRIPTION_MAX_CHARS = 160
+
+
+def _fit(text: str, room: int) -> str:
+    return text if len(text) <= room else text[: max(room - 1, 0)].rstrip() + "\u2026"
+
+
+def _week_description(inbox_name: str, spark, active, pulls, stable) -> str | None:
+    """What happened on the list in the last seven days, within
+    `DESCRIPTION_MAX_CHARS`, from data the page already renders: the
+    sparkline's last seven days, the top active thread, and the newer of
+    the latest pull request and release announcement. None for a quiet
+    week, so the template keeps its all-time sentence.
+
+    Subjects go through the same display filters as the page, plus the
+    address redaction the From line gets, since a description is quoted
+    in search results out of the page's context.
+    """
+    week = sum(count for _, count in (spark.days[-7:] if spark else []))
+    if not week:
+        return None
+    head = f"{inbox_name} archive, last 7 days: {week:,} message{'' if week == 1 else 's'}."
+    # (lead, subject, tail): only the subject is shortened to fit.
+    parts: list[tuple[str, str, str]] = []
+    if active:
+        top = active[0]
+        replies = top.reply_count
+        parts.append(
+            (
+                " Busiest thread: ",
+                _clean_subject_filter(top.subject) or "(no subject)",
+                f" ({replies} repl{'y' if replies == 1 else 'ies'}).",
+            )
+        )
+    candidates = [(a, "pull", _pull_label) for a in pulls[:1]] + [
+        (a, "release", _release_label) for a in stable[:1]
+    ]
+    dated = [c for c in candidates if c[0].date]
+    if dated:
+        article, kind, label = max(dated, key=lambda c: aware_utc(c[0].date))
+        parts.append(
+            (f" Latest {kind}: ", label(_clean_subject_filter(article.subject)), ".")
+        )
+    parts = [
+        (lead, _redact_subject_addresses(subj), tail) for lead, subj, tail in parts
+    ]
+    room = DESCRIPTION_MAX_CHARS - len(head) - sum(len(p[0]) + len(p[2]) for p in parts)
+    # Share the room evenly, shortest subject first, so its slack goes to
+    # the longer one.
+    fitted = [subj for _, subj, _ in parts]
+    order = sorted(range(len(parts)), key=lambda i: len(fitted[i]))
+    for n, i in enumerate(order):
+        fitted[i] = _fit(fitted[i], room // (len(order) - n))
+        room -= len(fitted[i])
+    return head + "".join(
+        lead + subj + tail for (lead, _, tail), subj in zip(parts, fitted, strict=True)
     )
 
 

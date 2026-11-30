@@ -363,6 +363,15 @@ def _safe_from_filter(author: str | None) -> str:
     return "<hidden>"
 
 
+def _redact_subject_addresses(text: str) -> str:
+    """`text` with every address `safe_from` would hide replaced by
+    `<hidden>`, for sender-controlled text quoted outside the page, such
+    as a subject in a meta description."""
+    return _EMAIL_TOKEN_RE.sub(
+        lambda m: m.group(0) if _is_allowlisted(m.group(0)) else "<hidden>", text
+    )
+
+
 _SUBJECT_WS_RE = re.compile(r"\s+")
 
 

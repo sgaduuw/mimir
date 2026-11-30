@@ -20,6 +20,7 @@ changes, not internal refactors. Categories: **Added**,
 
 - Maintainer profiles are served `public, no-cache` with an ETag over the rendered body (was `public, max-age=600` with no validator), so conditional requests get a 304 until the page changes. The meta description leads with the 30-day message and review totals, and the structured data names the maintained subsystems as `knowsAbout`. The recent-messages section no longer depends on someone having fetched the maintainer's Atom feed.
 - The `sitemap:maintainers` slow warm target is folded into `maintainer_recent (30d)`, which writes the sitemap from the rows it computes.
+- Inbox landing pages (`/<inbox>/`) describe the last seven days in their meta description: the message count, the busiest thread with its reply count, and the newer of the latest pull request and release announcement, within 160 characters and with hidden addresses redacted. A quiet week keeps the all-time sentence. The page is served `public, no-cache` with an ETag over the rendered body (was `public, max-age=60` with no validator), so a revalidation is a 304 until the page changes (#1287).
 
 - Internal refactor, no change in behaviour: checks that were repeated in several places now each live in one shared helper. These are the page count shared by the thread pager and the sitemaps, the inbox-membership 404 and the conditional-GET 304 used by the message, thread, attachment and API routes, the subsystem path-glob SQL predicates, the daily-volume sparkline query, and the broker error text in the `admin` CLI (#1282).
 
