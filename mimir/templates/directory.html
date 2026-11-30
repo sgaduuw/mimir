@@ -4,6 +4,7 @@
 {% from "_breadcrumb.html" import breadcrumb %}
 {% set crumbs = [(site_name, url_for('web.index')), (kind|capitalize, root_path if letter else none)] + ([(letter_label, none)] if letter else []) %}
 {% block title %}{{ title }}{% if letter %}: {{ letter_label }}{% endif %} | {{ site_name }}{% endblock %}
+{% block meta_description %}{{ description }}{% endblock %}
 {% block content %}
 <section class="directory">
   {{ breadcrumb(crumbs) }}
