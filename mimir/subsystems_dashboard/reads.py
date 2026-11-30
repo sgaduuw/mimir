@@ -8,9 +8,7 @@ module covers one concern (read fan-outs) and the sibling
 """
 
 from datetime import UTC, datetime, timedelta
-from datetime import date as date_cls
 
-from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from mimir import cache
@@ -18,6 +16,7 @@ from mimir.dashboard import (
     DAILY_VOLUME_CACHE_TTL_SEC,
     RECENT_INBOX_FIRST_BELOW_ARTICLES,
     DailyVolume,
+    _daily_series,
     _inbox_first,
 )
 from mimir.models import (
@@ -31,7 +30,6 @@ from mimir.subsystems_dashboard._path_filter import _subsystem_path_filter_exist
 from mimir.threading import (
     ActiveThread,
     _active_threads_query,
-    articles_in_inbox_from,
 )
 
 
@@ -53,53 +51,12 @@ def daily_volume_in_subsystem(
     """
 
     def compute() -> DailyVolume:
-        # `Article.date` is the public-inbox commit time in UTC (see
-        # CONTEXT.md "articles.date = public-inbox commit timestamp"),
-        # so the bucket window must use the UTC date too. `date.today()`
-        # would advance at *local* midnight, dropping boundary-day
-        # articles outside the range on any non-UTC TZ.
-        today = datetime.now(UTC).date()
-        start = today - timedelta(days=days - 1)
-        # Measured 2026-11-16: linux-mm (611k articles) took 0.40 s
-        # inbox-first versus 0.05 s date-first for this 30-day read.
-        # At 65k the shapes tied; 132k already favoured date-first. Reuse
-        # the short-list boundary, not triage's 180-day/1M boundary.
         # The date window lets us probe files for recent articles without
         # enumerating every historical match for broad paths like drivers/net/.
         path_filter = _subsystem_path_filter_exists_sql(subsystem, prefix="dvss")
         if path_filter is None:
-            return DailyVolume(
-                days=[(start + timedelta(days=i), 0) for i in range(days)],
-                max_count=1,
-            )
-        path_predicate, path_params = path_filter
-        source = articles_in_inbox_from(
-            date_first=not _inbox_first(
-                inbox, below_articles=RECENT_INBOX_FIRST_BELOW_ARTICLES
-            )
-        )
-        rows = session.execute(
-            text(
-                f"""
-                SELECT date(a.date) AS day, COUNT(*) AS n
-                FROM {source}
-                  ON al.article_id = a.id
-                WHERE al.inbox_id = :inbox_id AND a.date >= :start
-                  AND {path_predicate}
-                GROUP BY day
-                """
-            ),
-            {"inbox_id": inbox.id, "start": start.isoformat(), **path_params},
-        ).all()
-        counts = {date_cls.fromisoformat(r.day): r.n for r in rows if r.day}
-        series = [
-            (start + timedelta(days=i), counts.get(start + timedelta(days=i), 0))
-            for i in range(days)
-        ]
-        return DailyVolume(
-            days=series,
-            max_count=max((c for _, c in series), default=1),
-        )
+            return _daily_series(session, inbox, days, predicate=None)
+        return _daily_series(session, inbox, days, *path_filter)
 
     return cache.get_or_compute(
         session,

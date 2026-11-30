@@ -10,7 +10,7 @@ success inserts the article + deletes the row. Failed replays bump
 import click
 from sqlalchemy import func, select
 
-from mimir.cli.admin import admin_group
+from mimir.cli.admin import admin_group, broker_click_error
 from mimir.extensions import SessionLocal
 from mimir.models import Inbox, ParseFailure
 
@@ -150,13 +150,7 @@ def admin_failures_replay_command(
             )
         )
     except BrokerUnavailable as exc:
-        # Translate the broker's `InboxNotFound:<msg>` structured
-        # error back into the operator-facing text.
-        raw = str(exc)
-        _, _, reply_error = raw.partition(": ")
-        if reply_error.startswith("InboxNotFound:"):
-            raise click.ClickException(reply_error[len("InboxNotFound:") :])
-        raise click.ClickException(raw)
+        raise broker_click_error(exc, "InboxNotFound")
     click.echo(
         f"{inbox_name}: attempted={payload.get('attempted', 0)} "
         f"recovered={payload.get('recovered', 0)} "

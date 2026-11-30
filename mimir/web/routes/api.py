@@ -25,7 +25,7 @@ from mimir.web.routes._message_metadata import message_metadata
 from mimir.web.routes._validators import allowlist_tag
 from mimir.web.routes.dashboards import RECENT_PAGE_SIZE, _fetch_recent
 from mimir.web.routes.thread import _revision_hrefs
-from mimir.web.urls import _get_inbox_or_404
+from mimir.web.urls import _abort_404_unless_linked, _get_inbox_or_404, _not_modified
 
 # Hard ceiling on `?offset=` for the load-more endpoint. SQLite's
 # OFFSET walks `offset` rows on the date index before returning
@@ -76,14 +76,7 @@ def api_related_patches(inbox_name: str, article_id: int):
     unless the article is linked to this inbox."""
     with SessionLocal() as session:
         inbox = _get_inbox_or_404(session, inbox_name)
-        linked = session.execute(
-            select(ArticleList.article_id).where(
-                ArticleList.article_id == article_id,
-                ArticleList.inbox_id == inbox.id,
-            )
-        ).scalar_one_or_none()
-        if linked is None:
-            abort(404)
+        _abort_404_unless_linked(session, inbox, article_id)
         related = related_patches(session, article_id)
         response = Response(
             render_template(
@@ -132,9 +125,7 @@ def api_message_body(inbox_name: str, article_id: int):
             ).encode(),
             digest_size=8,
         ).hexdigest()
-        if request.if_none_match.contains_weak(etag):
-            response = Response(status=304)
-        else:
+        if (response := _not_modified(etag)) is None:
             try:
                 parsed = read_message(session, inbox, link.message_id)
             except MessageNotFound:

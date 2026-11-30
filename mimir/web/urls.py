@@ -91,6 +91,37 @@ def _abort_404_if_url_date_mismatches(article: Article, year: int, month: int) -
         abort(404)
 
 
+def _abort_404_unless_linked(session: Session, inbox: Inbox, article_id: int) -> None:
+    """404 unless the article is linked to this inbox.
+
+    A cross-post has one `article_lists` row per inbox, so the article
+    existing is not enough: every route under `/<inbox>/` that names an
+    article by id asks this, and one helper keeps it one rule. The
+    message route deliberately does not call it, because a wrong inbox
+    there redirects to the right one instead of 404ing (#648).
+    """
+    linked = session.execute(
+        select(ArticleList.article_id).where(
+            ArticleList.article_id == article_id,
+            ArticleList.inbox_id == inbox.id,
+        )
+    ).scalar_one_or_none()
+    if linked is None:
+        abort(404)
+
+
+def _not_modified(etag: str) -> Response | None:
+    """A 304 carrying `etag` when the request already holds it, else None.
+
+    Weak comparison, as RFC 9110 requires for If-None-Match.
+    """
+    if request.if_none_match.contains_weak(etag):
+        response = Response(status=304)
+        response.set_etag(etag)
+        return response
+    return None
+
+
 def _site_base() -> str:
     """Return the absolute base URL for emitted links, no trailing slash.
 

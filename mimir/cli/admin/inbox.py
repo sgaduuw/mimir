@@ -10,9 +10,10 @@ directly via `query_only=1` connections.
 Broker error mapping: the service-layer `InboxNotFound` /
 `InboxValidationError` arrive over the wire as
 `Reply(ok=False, error="InboxNotFound:<msg>")` /
-`error="InvalidInbox:<msg>"`. `_raise_for_inbox_error` parses the
+`error="InvalidInbox:<msg>"`. `broker_click_error` parses the
 prefix and re-raises as the right `ClickException` so operator-
-facing output stays the same as the direct path.
+facing output stays the same as the direct path (for example
+`admin inbox add`'s "inbox 'foo' already exists").
 """
 
 from pathlib import Path
@@ -21,33 +22,12 @@ import click
 from sqlalchemy import func, select
 
 from mimir.cli._common import _parse_pair
-from mimir.cli.admin import admin_group
+from mimir.cli.admin import admin_group, broker_click_error
 from mimir.extensions import SessionLocal
 from mimir.inboxes import InboxNotFound, get_inbox, list_inboxes
 from mimir.models import ArticleList, IngestState
 
-
-def _inbox_click_error(exc) -> click.ClickException:
-    """Given a `BrokerUnavailable` raised by an `inbox_*` broker
-    call, extract the structured error portion and return a
-    `ClickException` matching the direct-path text.
-
-    The client wraps the broker's `Reply.error` as
-    `"inbox_xxx: <reply.error>"`. The reply error is either:
-
-    - `"InboxNotFound:<msg>"` → re-raise as bare `<msg>`
-    - `"InvalidInbox:<msg>"` → re-raise as bare `<msg>`
-    - anything else → leave the full string visible
-
-    Keeps `admin inbox add`'s "inbox 'foo' already exists" output
-    identical between broker and direct paths."""
-    raw = str(exc)
-    _, _, reply_error = raw.partition(": ")
-    if reply_error.startswith("InboxNotFound:"):
-        return click.ClickException(reply_error[len("InboxNotFound:") :])
-    if reply_error.startswith("InvalidInbox:"):
-        return click.ClickException(reply_error[len("InvalidInbox:") :])
-    return click.ClickException(raw)
+_INBOX_ERRORS = ("InboxNotFound", "InvalidInbox")
 
 
 @admin_group.group("inbox")
@@ -161,7 +141,7 @@ def admin_inbox_add_command(
             )
         )["inbox"]
     except BrokerUnavailable as exc:
-        raise _inbox_click_error(exc)
+        raise broker_click_error(exc, *_INBOX_ERRORS)
     click.echo(f"created inbox {inbox_dict['name']!r} (id={inbox_dict['id']})")
     click.echo(f"  mirror_path:  {inbox_dict['mirror_path']}")
     click.echo(f"  upstream_url: {inbox_dict['upstream_url']}")
@@ -232,7 +212,7 @@ def admin_inbox_update_command(
             )
         )["inbox"]
     except BrokerUnavailable as exc:
-        raise _inbox_click_error(exc)
+        raise broker_click_error(exc, *_INBOX_ERRORS)
     click.echo(f"updated inbox {inbox_dict['name']!r}")
     click.echo(f"  mirror_path:  {inbox_dict['mirror_path']}")
     click.echo(f"  upstream_url: {inbox_dict['upstream_url']}")
@@ -303,7 +283,7 @@ def admin_inbox_remove_command(
             )
         )["report"]
     except BrokerUnavailable as exc:
-        raise _inbox_click_error(exc)
+        raise broker_click_error(exc, *_INBOX_ERRORS)
     click.echo(f"removed inbox {report_dict['name']!r}")
     click.echo(f"  article_lists rows deleted: {report_dict['article_lists_deleted']}")
     click.echo(f"  ingest_state rows deleted:  {report_dict['ingest_state_deleted']}")
@@ -365,7 +345,7 @@ def _set_trackers(name: str, authors: dict[str, str]) -> dict:
             InboxSetTrackedAuthorsRequest(name=name, trackers=authors)
         )["inbox"]
     except BrokerUnavailable as exc:
-        raise _inbox_click_error(exc)
+        raise broker_click_error(exc, *_INBOX_ERRORS)
 
 
 @admin_inbox_trackers_group.command("set")

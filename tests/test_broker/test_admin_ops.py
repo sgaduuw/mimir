@@ -331,7 +331,7 @@ def test_cli_admin_inbox_add_preserves_validation_error_text(seeded_db, monkeypa
     """A duplicate-name error reaches the operator as the bare
     text the direct path would emit (e.g. "inbox 'alpha' already
     exists"), not as "broker inbox_create failed: ...". The
-    `_inbox_click_error` helper unwraps the structured error."""
+    `broker_click_error` helper unwraps the structured error."""
     sp = short_socket_path("cli-inbox-dup")
     with broker_running(sp):
         monkeypatch.setattr(settings, "broker_socket_path", sp)

@@ -453,6 +453,16 @@ def thread_page_of(
     ]
 
 
+def page_count(total: int, per_page: int) -> int:
+    """Pages needed for `total` items at `per_page` each, never fewer than one.
+
+    The thread pager decides which `/t/<n>` pages exist and the sitemap
+    decides which ones to advertise; both call this so they cannot
+    disagree on the last page. Month sitemap files are paged with it too.
+    """
+    return max(1, -(-total // per_page))
+
+
 def thread_pages_of(
     session: Session, targets: list[tuple[int, int, Article]], cap: int
 ):

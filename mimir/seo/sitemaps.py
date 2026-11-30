@@ -52,7 +52,7 @@ from mimir.subsystems import (
 from mimir.subsystems_dashboard import (
     most_active_subsystems_in_inbox,
 )
-from mimir.threading import unmaterialised_roots
+from mimir.threading import page_count, unmaterialised_roots
 
 logger = logging.getLogger(__name__)
 
@@ -364,7 +364,7 @@ def _archive_entries(
         # The extra pages carry the same `<lastmod>` as page 1
         # because a reply anywhere changes the thread's newest
         # date, which is the freshness signal being reported.
-        pages = max(1, -(-count // cap))
+        pages = page_count(count, cap)
         for pg in range(1, pages + 1):
             entries.append(
                 SitemapEntry(
@@ -845,7 +845,7 @@ def _archive_files(session: Session, inbox: Inbox) -> list[tuple[int, int | None
             files.append((year, None, 1))
             continue
         for _, month, count, _ in buckets:
-            pages = max(1, -(-count // SITEMAP_URLS_PER_PAGE))
+            pages = page_count(count, SITEMAP_URLS_PER_PAGE)
             files.extend((year, month, page) for page in range(1, pages + 1))
     return files
 

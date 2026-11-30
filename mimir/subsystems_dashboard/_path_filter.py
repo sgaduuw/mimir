@@ -24,6 +24,31 @@ def _prefix_bounds(g: str) -> tuple[str, str]:
     return g, g[:-1] + chr(ord(g[-1]) + 1)
 
 
+def _glob_predicates(globs: list[str], column: str, tag: str, add) -> list[str]:
+    """One SQL predicate per supported glob, for OR-ing together.
+
+    A directory glob (`net/`) becomes a half-open range plus an equality
+    on the bare directory path; a literal path becomes an equality.
+    Wildcard globs (`fs/*/file.c`) are skipped (slice 1/2). `add(name,
+    value)` registers a bind parameter named `<tag>_{lo,hi,eq}_<i>` and
+    returns the name. Every include and exclude list in this module goes
+    through here, so the SQL each builder emits cannot drift apart.
+    """
+    parts: list[str] = []
+    for i, g in enumerate(globs):
+        if g.endswith("/"):
+            lo, hi = _prefix_bounds(g)
+            pname_lo = add(f"{tag}_lo_{i}", lo)
+            pname_hi = add(f"{tag}_hi_{i}", hi)
+            parts.append(f"({column} >= :{pname_lo} AND {column} < :{pname_hi})")
+            pname_eq = add(f"{tag}_eq_{i}", g[:-1])
+            parts.append(f"{column} = :{pname_eq}")
+        elif not any(c in g for c in "*?["):
+            pname = add(f"{tag}_eq_{i}", g)
+            parts.append(f"{column} = :{pname}")
+    return parts
+
+
 def _subsystem_path_filter_sql(
     subsystem: Subsystem,
     prefix: str = "ssp",
@@ -76,19 +101,7 @@ def _subsystem_path_filter_sql(
     # Small disjunction, only evaluated on rows already matched by an
     # include seek, so cost is bounded by the include result size
     # rather than the size of article_files.
-    exc_parts: list[str] = []
-    for i, g in enumerate(excludes):
-        if g.endswith("/"):
-            lo, hi = _prefix_bounds(g)
-            pname_lo = _add(f"{prefix}_exc_lo_{i}", lo)
-            pname_hi = _add(f"{prefix}_exc_hi_{i}", hi)
-            exc_parts.append(f"(path >= :{pname_lo} AND path < :{pname_hi})")
-            pname_eq = _add(f"{prefix}_exc_eq_{i}", g[:-1])
-            exc_parts.append(f"path = :{pname_eq}")
-        elif not any(c in g for c in "*?["):
-            pname = _add(f"{prefix}_exc_eq_{i}", g)
-            exc_parts.append(f"path = :{pname}")
-        # else: wildcard skipped (slice 1/2)
+    exc_parts = _glob_predicates(excludes, "path", f"{prefix}_exc", _add)
     exc_clause = " AND NOT (" + " OR ".join(exc_parts) + ")" if exc_parts else ""
 
     branches: list[str] = []
@@ -191,19 +204,7 @@ def _subsystem_path_filter_exists_sql(
 
     # Build the include OR-list. Skip wildcards (same slice-1/2
     # rationale as the sibling helper).
-    inc_parts: list[str] = []
-    for i, g in enumerate(includes):
-        if g.endswith("/"):
-            lo, hi = _prefix_bounds(g)
-            pname_lo = _add(f"{prefix}_inc_lo_{i}", lo)
-            pname_hi = _add(f"{prefix}_inc_hi_{i}", hi)
-            inc_parts.append(f"(af.path >= :{pname_lo} AND af.path < :{pname_hi})")
-            pname_eq = _add(f"{prefix}_inc_eq_{i}", g[:-1])
-            inc_parts.append(f"af.path = :{pname_eq}")
-        elif not any(c in g for c in "*?["):
-            pname = _add(f"{prefix}_inc_eq_{i}", g)
-            inc_parts.append(f"af.path = :{pname}")
-        # else: wildcard skipped
+    inc_parts = _glob_predicates(includes, "af.path", f"{prefix}_inc", _add)
     if not inc_parts:
         return None
     include_or = " OR ".join(inc_parts)
@@ -211,18 +212,7 @@ def _subsystem_path_filter_exists_sql(
     # Exclude OR-list AND-NOT-ed against the include match. Same
     # per-row shape as the sibling helper (the exclude check rides
     # on already-narrow include matches).
-    exc_parts: list[str] = []
-    for i, g in enumerate(excludes):
-        if g.endswith("/"):
-            lo, hi = _prefix_bounds(g)
-            pname_lo = _add(f"{prefix}_exc_lo_{i}", lo)
-            pname_hi = _add(f"{prefix}_exc_hi_{i}", hi)
-            exc_parts.append(f"(af.path >= :{pname_lo} AND af.path < :{pname_hi})")
-            pname_eq = _add(f"{prefix}_exc_eq_{i}", g[:-1])
-            exc_parts.append(f"af.path = :{pname_eq}")
-        elif not any(c in g for c in "*?["):
-            pname = _add(f"{prefix}_exc_eq_{i}", g)
-            exc_parts.append(f"af.path = :{pname}")
+    exc_parts = _glob_predicates(excludes, "af.path", f"{prefix}_exc", _add)
     exc_clause = f" AND NOT ({' OR '.join(exc_parts)})" if exc_parts else ""
 
     predicate = (
