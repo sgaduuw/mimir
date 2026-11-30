@@ -649,7 +649,7 @@ def test_sitemap_index_is_fast_tier_other_sitemap_globals_slow(seeded_db):
 
     slow = [label for label, _fn in _build_slow_global_targets(sitemap_base=base)]
     assert "sitemap:index" not in slow, slow
-    for key in ("sitemap:meta", "sitemap:maintainers"):
+    for key in ("sitemap:meta", "maintainer_recent (30d)"):
         assert key in slow, (key, slow)
     assert any("most_active_subsystems" in label for label in slow), slow
 

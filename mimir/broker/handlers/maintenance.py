@@ -82,6 +82,7 @@ def _warm_activity_after_reload() -> None:
     from mimir.broker.handlers.warm import _log_slow_breakdown, _run_targets
     from mimir.directories import warm_subsystem_targets
     from mimir.maintainer_activity import maintainer_activity_rows
+    from mimir.maintainer_recent import warm_maintainer_recent
 
     _, errors, elapsed_ms, per_target = _run_targets(
         [
@@ -90,6 +91,9 @@ def _warm_activity_after_reload() -> None:
                 warm_subsystem_targets,
             ),
             ("most_active_maintainers (7d)", maintainer_activity_rows),
+            # Profiles' recent sections; the sitemap's lastmods follow on
+            # the next slow warm, since no base URL is known here.
+            ("maintainer_recent (30d)", warm_maintainer_recent),
         ]
     )
     _log_slow_breakdown("warm_after_reload", "<global>", elapsed_ms, per_target)

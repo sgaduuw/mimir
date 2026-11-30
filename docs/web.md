@@ -135,16 +135,26 @@ Counts cover all indexed review-trailer events: multiple roles on one message
 count separately, and cross-posts contribute to each inbox. They are not counts
 of unique patches or people.
 
-Profiles show up to 15 recent messages from the last five days when both the
-maintainer feed listing and its canonical link snapshot are cached. They share
-the feed's identities and destinations. A cached empty window shows an empty
-state, while a missing or expired snapshot leaves the section out. Requests
-never run the feed query to fill this section. Feed requests populate these
-snapshots. Slow warming still covers profile metadata, review counts and
-subsystem targets, without adding a bulk maintainer-feed warm. Structured data
-uses the newest displayed message date as its activity `dateModified`, not a
-complete modification history for ownership and review summaries. Profile HTTP
-cache policy is unchanged.
+Profiles show the last 30 days of activity from the hourly slow-tier target
+`maintainer_recent (30d)`: up to 15 newest messages the maintainer sent, up to
+15 newest messages carrying their Reviewed-by, Acked-by or Tested-by (with the
+roles and the patch author, redacted as elsewhere), and the window totals. A
+retired `.mailmap` address folds into its current `M:` address, as on the front
+page. Links name each message's canonical location, the same predicate as the
+maintainer feed. Subsystem cards add the section's seven-day message count,
+busiest inbox and last activity, copied from the global subsystem ranking at
+warm time. A Co-maintainers list links every other current `M:` address that
+shares a section (up to 24). When the pull requests to Linus are cached, the
+maintainer's own appear with their merged, waiting, rejected or unclear state.
+A quiet month shows empty states; a cold row leaves the sections out. Requests
+never compute any of it. The meta description leads with the 30-day totals.
+Structured data names the subsystems as `knowsAbout` and dates the newest
+displayed posting or review as `dateModified`, the same date as the sitemap
+`<lastmod>`. It does not move when an item ages out of the window.
+
+Profiles are served `public, no-cache` with an ETag digesting the rendered
+body, so a matching revalidation is a 304 and any change to what the page
+shows, configuration included, moves the tag.
 
 Profiles also advertise an Atom feed of messages sent by that maintainer across
 configured inboxes. Exact parsed From addresses include kernel mailmap aliases;
@@ -189,7 +199,7 @@ its canonical message URL; a wrong date or an unknown list still returns 404.
 | `/subsystems/<letter>/` | All subsystems in that letter bucket, including quiet entries |
 | `/maintainers/` | Global current-maintainer directory letter index |
 | `/maintainers/<letter>/` | Current maintainers in that display-name bucket, with subsystem totals and weekly review trailers |
-| `/maintainers/<address>` | Cross-inbox maintainer profile |
+| `/maintainers/<address>` | Cross-inbox maintainer profile: subsystems with weekly activity, co-maintainers, 30-day postings and reviews, pull requests to Linus, all-time review counts |
 | `/merge-window` | Patches in linux-next not yet in Linus's tree, by kernel subsystem; linked commits only |
 | `/merge-window/subsystems/<anchor>` | One subsystem's queued patches, every posting; noindex, no canonical. The main page lists a larger subsystem's newest 10 postings and links here for the rest; a smaller subsystem's disclosure holds only a link here. Under HTMX the same URL answers with the rows alone, which those links swap in place (`Vary: HX-Request`) |
 | `/merge-window/history` | Closed Linux releases, dates, release-candidate phases and recorded mailing-list references; lists releases with references or pull requests to Linus |
@@ -358,7 +368,7 @@ their membership can be determined.
 | `/<inbox>/sitemap.xml` | Inbox, archive pages, and active subsystems |
 | `/<inbox>/<YYYY>/sitemap.xml` | A year's thread pages |
 | `/<inbox>/<YYYY>/<MM>/sitemap.xml` | A month's thread pages |
-| `/sitemap-maintainers.xml` | Supported maintainer profiles |
+| `/sitemap-maintainers.xml` | Supported maintainer profiles, each dated by its newest 30-day posting or review |
 
 `/llms.txt` stays outside search sitemaps. Agents discover it through the
 `LLM-Context:` record in `robots.txt` and its well-known path.

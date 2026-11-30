@@ -953,6 +953,8 @@ def test_profile_recent_messages_layout_and_links(
 ):
     from xml.etree import ElementTree as ET
 
+    from mimir.maintainer_recent import warm_maintainer_recent
+    from mimir.models import ArticleTrailer
     from tests.test_routes.test_maintainer_feeds import (
         ADDRESS,
         NS,
@@ -965,7 +967,21 @@ def test_profile_recent_messages_layout_and_links(
     expect = playwright.expect
     _maintainer(session)
     subject = "A long patch subject " * 16
-    _message(session, subject, ADDRESS, inboxes=("beta",))
+    # Inside the [now - 30 days, now) window under the frozen clock.
+    _message(session, subject, ADDRESS, inboxes=("beta",), age=30)
+    reviewed = _message(session, "Reviewed patch " * 16, "patch@person.example", age=60)
+    for role in ("Acked-by", "Reviewed-by", "Tested-by"):
+        session.add(
+            ArticleTrailer(
+                article_id=reviewed.id,
+                role=role,
+                name="Foo",
+                address=ADDRESS,
+                address_normalized=ADDRESS,
+            )
+        )
+    session.commit()
+    warm_maintainer_recent(session)
     feed = client.get(PATH)
     assert feed.status_code == 200
     entry = ET.fromstring(feed.data).find("a:entry", NS)
@@ -990,6 +1006,11 @@ def test_profile_recent_messages_layout_and_links(
                     expect(section.locator("a")).to_have_text(subject.strip())
                     expect(section.locator("a")).to_have_attribute("href", destination)
                     expect(section.locator("time")).to_be_visible()
+                    reviews = page.locator("#recent-reviews")
+                    expect(reviews.locator("a")).to_be_visible()
+                    expect(reviews.locator(".recent-sender")).to_contain_text(
+                        "Acked-by, Reviewed-by, Tested-by"
+                    )
                     assert page.evaluate(
                         "document.documentElement.scrollWidth <= innerWidth"
                     )

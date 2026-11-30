@@ -315,8 +315,25 @@ Requests only read these count entries. A missing or expired entry uses the
 profile's alphabetical inbox list without counts. A present map, including an
 empty one, supplies both the displayed inboxes and the header total because
 profile and count entries can refresh independently. The existing registered
-profile payload remains unchanged for rolling versions. Profile responses keep
-their existing `public, max-age=600` policy without ETag or Last-Modified.
+profile payload remains unchanged for rolling versions. Profile responses are
+`public, no-cache` with a body-digest ETag.
+
+The profile's recent activity comes from a third slow global target,
+`maintainer_recent (30d)`: one pass over the window's authors and one over its
+review trailers, both through `ix_articles_date`, writing one row per current
+`M:` address under
+`maintainer_recent:v1:30:15:<rules-version>:<render-cap>:<demoted-digest>:<address>`
+with a two-hour TTL. With `SITE_BASE_URL` set the same target rebuilds
+`sitemap:maintainers` from the rows it just computed, so each `<lastmod>`
+matches the profile's `dateModified`; the separate `sitemap:maintainers` slow
+target is gone. A MAINTAINERS reload refills the rows as well; the sitemap
+dates follow on the next slow warm. Changing `THREAD_VIEW_RENDER_CAP` or
+`CANONICAL_DEMOTED_INBOXES` leaves the sections absent until that warm. On
+production, 2026-11-30, the window held 216,643 articles and 61,860 review
+trailers; the two queries took 0.07 s and 0.46 s in `sqlite3`. Parsing the
+authors in Python is the larger part (about 1.7 s for 216k `parseaddr` calls
+on a laptop, unmeasured on the host); the broker's warm breakdown line for the
+target is the real figure.
 
 The read-only production measurement on 2026-11-02 covered all 2070 eligible
 addresses: 3.950 seconds of summed query time, 4.067 seconds wall time for reads

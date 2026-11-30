@@ -43,6 +43,7 @@ from mimir.maintainer_directory import (
     is_addressable_maintainer_address,
     maintainer_path,
 )
+from mimir.maintainer_recent import last_activity, recent_key
 from mimir.models import Article, ArticleList, Inbox
 from mimir.subsystems import (
     is_addressable_subsystem_name,
@@ -1064,25 +1065,51 @@ def meta_sitemap_xml(
 
 
 def maintainers_sitemap_xml(
-    session: Session, base: str, *, force: bool = False
+    session: Session,
+    base: str,
+    *,
+    force: bool = False,
+    recent: dict[str, dict] | None = None,
 ) -> SitemapPayload:
     """Cached body of `/sitemap-maintainers.xml`. One-urlset listing
     every addressable maintainer profile (`/maintainers/<address>`).
 
-    Profiles show ownership, review summaries and cached recent messages.
-    The newest displayed message dates that activity, while ownership and
-    reviews can change independently. There is no reliable timestamp covering
-    every profile change, so entries and payload stay undated. No author
-    aggregate is run merely to manufacture a date. The response ETag tracks changes
-    to the URLset bytes independently of profile dates."""
+    Each `<lastmod>` is `maintainer_recent.last_activity` of the row the
+    profile renders, the same function as the page's `dateModified`: the
+    date the profile last gained a posting or review. It does not move
+    when an item ages out of the window or an all-time count ticks; a
+    profile with no activity in the window, or a cold row, stays undated
+    rather than being given a manufactured date. The slow warm passes its
+    freshly computed rows in `recent`; a request-path rebuild reads them
+    from the cache."""
 
     def compute() -> SitemapPayload:
-        entries = [
-            SitemapEntry(base + maintainer_path(addr), None, PRIORITY_HUB)
+        addresses = [
+            addr
             for addr, _name in all_maintainers(session)
             if is_addressable_maintainer_address(addr)
         ]
-        return SitemapPayload(body=_build_sitemap_xml(entries), last_modified=None)
+        if recent is not None:
+            rows = recent
+        else:
+            version = rules_version(session)
+            keys = {addr: recent_key(version, addr) for addr in addresses}
+            found = cache.get_many(list(keys.values()))
+            rows = {addr: found.get(key) for addr, key in keys.items()}
+        dates = {addr: last_activity(rows.get(addr)) for addr in addresses}
+        entries = [
+            SitemapEntry(
+                base + maintainer_path(addr),
+                dates[addr].strftime("%Y-%m-%d") if dates[addr] else None,
+                PRIORITY_HUB,
+            )
+            for addr in addresses
+        ]
+        newest = max((d for d in dates.values() if d), default=None)
+        return SitemapPayload(
+            body=_build_sitemap_xml(entries),
+            last_modified=newest.strftime("%Y-%m-%d") if newest else None,
+        )
 
     return cache.get_or_compute(
         session,

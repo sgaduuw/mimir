@@ -2089,16 +2089,18 @@ afterthought:
   copy of this claim in the tree credited sitemaps.org until
   2026-08-04, which is the propagation the "grep the repo for the same
   claim in prose" rule exists to catch.
-  The maintainers urlset carries no per-profile `<lastmod>`: profiles show
-  ownership, review summaries and cached recent messages without a timestamp
-  covering every content change. Since #1250 the newest displayed message
-  supplies the profile's structured activity date, but ownership and review
-  summaries can change independently. This does not establish a complete sitemap
-  modification signal. The index retains the already-computed `global_latest`.
-  Recent messages reuse the existing feed listing and canonical link snapshots
-  without computing either on cold profile requests. Feed requests populate
-  them. The slow warmer continues warming metadata and review counts without
-  a separate per-maintainer feed fan-out.
+  The maintainers urlset dates each profile by its newest 30-day posting or
+  review (`maintainer_recent.last_activity`), the one function the page's
+  `dateModified` also uses. Before this the profile's recent messages reused
+  the maintainer feed's snapshots, which only a feed request filled, so on
+  production the section was absent and nothing on the page moved with new
+  mail; the urlset stayed undated because no timestamp covered the content.
+  The date is deliberately "newest activity", not "last change": an item ageing
+  out of the window, a co-maintainer change or an all-time count ticking does
+  not move it. That understates change rather than inventing it. The slow
+  target that computes the rows also writes the urlset from them in memory,
+  because broker cache writes are fire-and-forget and reading them back in the
+  same run can see last hour's. The index retains `global_latest`.
 
   Meta-sitemap subsystem target dates come from the complete cached global
   ranking's selected-inbox activity. The ranking stores that inbox's date,
@@ -3050,6 +3052,15 @@ up read them in one more statement, on the 200 and on the 304. The HTMX slice an
 they read and digest nothing for it. Rows past the cap are in neither the
 outline nor the digest.
 
+
+**The maintainer profile digests its body instead.** Its sections all come
+from caches (profile, review counts, subsystem targets, the 30-day rows, the
+pull requests) plus the allowlist, the render cap, the demoted inboxes and the
+site base, and it has no expensive render to skip: a request is cache reads
+and a template. So `add_etag()` over the rendered bytes makes every input,
+present and future, a validator input by construction, and the "keyed by the
+ETag content" rule holds trivially because the content IS the body. A 304
+saves bandwidth, not work. Use this shape only where the render is that cheap.
 ## Version source of truth
 
 `pyproject.toml`'s `version` field. Read at runtime via

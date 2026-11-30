@@ -30,7 +30,7 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-def _fold(address: str, aliases: dict[str, str], names: dict[str, str]) -> str:
+def fold_to_maintainer(address: str, aliases: dict[str, str], names) -> str:
     """Fold a retired address only into a current M: address. A maintainer
     still listed under an address `.mailmap` retires keeps it: folding it to
     a target that is not M: would drop them from the ranking, and their
@@ -92,7 +92,7 @@ def maintainer_activity_rows(
                 # addresses may still be wider than our profile URL grammar.
                 if not local or not domain:
                     continue
-                address = _fold(address, aliases, names)
+                address = fold_to_maintainer(address, aliases, names)
                 if address in names:
                     messages[address] += 1
         finally:
@@ -117,7 +117,7 @@ def maintainer_activity_rows(
         )
         try:
             for address, count in rows:
-                address = _fold(address.strip().lower(), aliases, names)
+                address = fold_to_maintainer(address.strip().lower(), aliases, names)
                 if address in names:
                     reviews[address] += count
         finally:
