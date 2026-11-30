@@ -1877,6 +1877,56 @@ def test_each_page_gets_its_own_etag_and_title(client, tmp_path, monkeypatch):
     assert len(seen_titles) == 3, f"pages share titles: {seen_titles}"
 
 
+# The SERP budget the 3.6.3 title trim aimed at (Bing "title too long").
+TITLE_BUDGET = 65
+
+
+@pytest.mark.parametrize("subject_len", [20, 200])
+def test_cross_posted_thread_pages_carry_their_inbox_in_the_title(
+    client, tmp_path, monkeypatch, subject_len
+):
+    """Each inbox's copy of a thread is a self-canonical page (membership
+    differs per inbox), so each needs its own title. Without the inbox
+    segment every cross-post shipped one title per inbox, which Bing
+    reports as "too many pages with identical titles" (2026-11-30).
+
+    The segment must not undo the 3.6.3 length fix: the subject gives
+    way so the whole title, page suffix included, stays in budget.
+    """
+    from sqlalchemy import update
+
+    from mimir.extensions import SessionLocal
+    from tests.test_routes._helpers import _title_of, build_thread
+
+    monkeypatch.setattr(settings, "thread_view_render_cap", 2)
+    seeded = build_thread(tmp_path, "alpha", size=5, cross_post_to="beta")
+    root_id, alpha_url = seeded["m0"]
+    subject = ("word " * 60)[:subject_len].strip()
+    with SessionLocal() as s:
+        s.execute(update(Article).where(Article.id == root_id).values(subject=subject))
+        s.commit()
+    beta_url = alpha_url.replace("/alpha/", "/beta/", 1)
+    assert beta_url != alpha_url
+
+    titles = {}
+    for inbox, url in (("alpha", alpha_url), ("beta", beta_url)):
+        for page in ("/t", "/t/2"):
+            resp = client.get(url + page)
+            assert resp.status_code == 200, f"{inbox}{page} -> {resp.status_code}"
+            title = html_lib.unescape(_title_of(resp.get_data(as_text=True)))
+            titles[(inbox, page)] = title
+            assert title.endswith(f" | {inbox} | mimir"), title
+            assert len(title) <= TITLE_BUDGET, f"{len(title)}: {title}"
+            if subject_len < 30:
+                assert title.startswith(subject), title
+            else:
+                assert title.startswith(subject[:20]), title
+                assert "..." in title, title
+
+    assert len(titles) == 4
+    assert len(set(titles.values())) == 4, titles
+
+
 def test_pages_past_the_first_carry_no_forum_structured_data(
     client, tmp_path, monkeypatch
 ):
