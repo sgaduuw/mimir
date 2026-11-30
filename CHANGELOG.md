@@ -11,6 +11,8 @@ changes, not internal refactors. Categories: **Added**,
 
 ## [Unreleased]
 
+## [5.12.0], 2026-11-30
+
 ### Changed
 
 - Thread page titles name the inbox: `<subject> | <inbox> | <site>`. A thread cross-posted to several lists has its own page in each, and those pages shared one title, which Bing reports as duplicate titles. The subject is shortened so the whole title stays within 65 characters, page numbers included. Message page titles are unchanged.
@@ -6995,7 +6997,7 @@ indexer line (post-rewrite from the early NNTP/mongo prototype).
 - `git clone` argv hardened against manifest-driven injection.
 - Pinned CDN assets with SRI hashes.
 
-[Unreleased]: https://github.com/sgaduuw/mimir/compare/v5.11.0...HEAD
+[Unreleased]: https://github.com/sgaduuw/mimir/compare/v5.12.0...HEAD
 [3.11.1]: https://github.com/sgaduuw/mimir/releases/tag/v3.11.1
 [3.11.0]: https://github.com/sgaduuw/mimir/releases/tag/v3.11.0
 [3.10.1]: https://github.com/sgaduuw/mimir/releases/tag/v3.10.1
