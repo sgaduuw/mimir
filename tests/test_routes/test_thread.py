@@ -1877,6 +1877,56 @@ def test_each_page_gets_its_own_etag_and_title(client, tmp_path, monkeypatch):
     assert len(seen_titles) == 3, f"pages share titles: {seen_titles}"
 
 
+# The SERP budget the 3.6.3 title trim aimed at (Bing "title too long").
+TITLE_BUDGET = 65
+
+
+@pytest.mark.parametrize("subject_len", [20, 200])
+def test_cross_posted_thread_pages_carry_their_inbox_in_the_title(
+    client, tmp_path, monkeypatch, subject_len
+):
+    """Each inbox's copy of a thread is a self-canonical page (membership
+    differs per inbox), so each needs its own title. Without the inbox
+    segment every cross-post shipped one title per inbox, which Bing
+    reports as "too many pages with identical titles" (2026-11-30).
+
+    The segment must not undo the 3.6.3 length fix: the subject gives
+    way so the whole title, page suffix included, stays in budget.
+    """
+    from sqlalchemy import update
+
+    from mimir.extensions import SessionLocal
+    from tests.test_routes._helpers import _title_of, build_thread
+
+    monkeypatch.setattr(settings, "thread_view_render_cap", 2)
+    seeded = build_thread(tmp_path, "alpha", size=5, cross_post_to="beta")
+    root_id, alpha_url = seeded["m0"]
+    subject = ("word " * 60)[:subject_len].strip()
+    with SessionLocal() as s:
+        s.execute(update(Article).where(Article.id == root_id).values(subject=subject))
+        s.commit()
+    beta_url = alpha_url.replace("/alpha/", "/beta/", 1)
+    assert beta_url != alpha_url
+
+    titles = {}
+    for inbox, url in (("alpha", alpha_url), ("beta", beta_url)):
+        for page in ("/t", "/t/2"):
+            resp = client.get(url + page)
+            assert resp.status_code == 200, f"{inbox}{page} -> {resp.status_code}"
+            title = html_lib.unescape(_title_of(resp.get_data(as_text=True)))
+            titles[(inbox, page)] = title
+            assert title.endswith(f" | {inbox} | mimir"), title
+            assert len(title) <= TITLE_BUDGET, f"{len(title)}: {title}"
+            if subject_len < 30:
+                assert title.startswith(subject), title
+            else:
+                assert title.startswith(subject[:20]), title
+                assert "..." in title, title
+
+    assert len(titles) == 4
+    assert len(set(titles.values())) == 4, titles
+
+
 def test_pages_past_the_first_carry_no_forum_structured_data(
     client, tmp_path, monkeypatch
 ):
@@ -2562,3 +2612,61 @@ def test_thread_view_renders_a_genuine_single_message_thread(client, tmp_path):
         "folded": False,
         "last line in body": True,
     }
+
+
+def test_thread_description_carries_counts_dates_and_a_redacted_excerpt(
+    client, tmp_path, monkeypatch
+):
+    """Bing flagged thread descriptions as too short (53 to 99 chars on
+    the 2026-11-30 report). Page 1 now carries participants, the date
+    span and the root's opening prose, and every description tag hides
+    what the page hides."""
+    from tests.test_routes._helpers import _meta_value
+
+    monkeypatch.setattr(settings, "email_allowlist", ["@kernel.org"])
+    body = (
+        b"Hi all,\n"
+        b"\n"
+        b"On Mon, Joe User <joe@example.com> wrote:\n"
+        b"> Signed-off-by: Joe User <joe@example.com>\n"
+        b"\n"
+        b"This series reworks the frobnicator so that the widget path no\n"
+        b"longer takes the global lock on every call.\n"
+        b"\n"
+        b"Signed-off-by: Joe User <joe@example.com>\n"
+    )
+    assert b"joe@example.com" in body  # precondition
+    seeded = _seed_three_message_thread(
+        tmp_path,
+        "alpha",
+        authors=("a@b.example", "c@d.example", "a@b.example"),
+        bodies=(body, b"reply", b"reply"),
+    )
+    _, root_url, _ = seeded["root"]
+    html = html_lib.unescape(client.get(root_url + "/t").get_data(as_text=True))
+    descriptions = {
+        name: _meta_value(html, name)
+        for name in ("description", "og:description", "twitter:description")
+    }
+    assert len(set(descriptions.values())) == 1, descriptions
+    desc = descriptions["description"]
+    assert "3 messages from 2 participants on alpha, 2024-01-01:" in desc
+    assert "This series reworks the frobnicator" in desc
+    assert len(desc) <= 160
+    for gone in ("joe@example.com", "Hi all", "wrote:", "Signed-off-by"):
+        assert gone not in desc, gone
+
+
+def test_later_thread_pages_describe_their_slice_without_the_root_excerpt(
+    client, tmp_path, monkeypatch
+):
+    from tests.test_routes._helpers import _meta_value
+
+    monkeypatch.setattr(settings, "thread_view_render_cap", 2)
+    edges = [("d0@x", None)] + [(f"d{i}@x", "d0@x") for i in range(1, 6)]
+    seeded = seed_thread_shape(tmp_path, "alpha", edges)
+    _, root_url = seeded["d0@x"]
+    page2 = html_lib.unescape(client.get(root_url + "/t/2").get_data(as_text=True))
+    desc = _meta_value(page2, "description")
+    assert "Messages 3 to 4 of 6" in desc, desc
+    assert ":" not in desc.split(" on alpha", 1)[1], desc  # no excerpt

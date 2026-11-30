@@ -4,7 +4,9 @@
 {% block meta_description %}
 {%- set _from = parsed.author|display_name -%}
 {%- set _date = article.date.strftime('%Y-%m-%d') if article.date else 'unknown date' -%}
-Message from {{ _from }} on {{ _date }} in {{ inbox_name }}: {{ (parsed.subject|clean_subject or '(no subject)') | truncate(120) }}
+{#- The body excerpt fills toward the ~160-char snippet budget; Bing
+    flagged the bare form as too short (2026-11-30). -#}
+{{ ('Message from ' ~ _from ~ ' on ' ~ _date ~ ' in ' ~ inbox_name ~ ': ' ~ ((parsed.subject|clean_subject or '(no subject)') | truncate(110)))|meta_with_excerpt(parsed.body) }}
 {%- endblock %}
 {# Surface thread-root + context to thread-fold.js via <html> data-attrs.
    The static JS reads them on first <head> execution to set
