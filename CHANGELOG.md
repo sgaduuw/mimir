@@ -11,7 +11,15 @@ changes, not internal refactors. Categories: **Added**,
 
 ## [Unreleased]
 
+### Added
+
+- Maintainer profiles (`/maintainers/<address>`) show the last 30 days of activity: the newest 15 messages the maintainer sent and the newest 15 messages carrying their Reviewed-by, Acked-by or Tested-by, with window totals. They also show the maintainer's pull requests to Linus this cycle with their state, a seven-day message count, busiest inbox and last activity for each maintained subsystem, and links to co-maintainers. A new hourly slow-tier target, `maintainer_recent (30d)`, computes all of it; requests only read the cache. Its 30-day cost is not measured on production yet.
+- Each `/sitemap-maintainers.xml` entry carries a `<lastmod>`: the date of the profile's newest 30-day posting or review, the same date as the page's structured-data `dateModified`. Profiles with no activity in the window stay undated.
+
 ### Changed
+
+- Maintainer profiles are served `public, no-cache` with an ETag over the rendered body (was `public, max-age=600` with no validator), so conditional requests get a 304 until the page changes. The meta description leads with the 30-day message and review totals, and the structured data names the maintained subsystems as `knowsAbout`. The recent-messages section no longer depends on someone having fetched the maintainer's Atom feed.
+- The `sitemap:maintainers` slow warm target is folded into `maintainer_recent (30d)`, which writes the sitemap from the rows it computes.
 
 - Internal refactor, no change in behaviour: checks that were repeated in several places now each live in one shared helper. These are the page count shared by the thread pager and the sitemaps, the inbox-membership 404 and the conditional-GET 304 used by the message, thread, attachment and API routes, the subsystem path-glob SQL predicates, the daily-volume sparkline query, and the broker error text in the `admin` CLI (#1282).
 

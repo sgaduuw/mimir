@@ -109,9 +109,9 @@ _CACHE_CONTROL_BY_ENDPOINT = {
     # at the edge just like the warmed sitemap surfaces.
     "web.archive_sitemap": "public, max-age=300",
     "web.maintainers_sitemap": "public, max-age=300",
-    # Profiles follow MAINTAINERS, review trailers and warmed subsystem targets.
-    # Keep the edge lifetime short enough to pick up refreshed destinations.
-    "web.maintainer_view": "public, max-age=600",
+    # Profiles follow MAINTAINERS, review trailers and hourly warmed activity.
+    # The route sets a body-digest ETag, so revalidate every time.
+    "web.maintainer_view": "public, no-cache",
     "web.message_id_lookup": "public, max-age=3600",
     "web.message_id_lookup_alias": "public, max-age=3600",
     "web.message_id_lookup_all_alias": "public, max-age=3600",

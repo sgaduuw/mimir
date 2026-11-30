@@ -32,6 +32,7 @@ from mimir.listings import listing_for_day as threads_for_day
 from mimir.listings import listing_for_month, listing_since, warm_listing
 from mimir.maintainer_activity import maintainer_activity_rows
 from mimir.maintainer_directory import warm_maintainer_review_counts
+from mimir.maintainer_recent import warm_maintainer_recent
 from mimir.models import Inbox, Subsystem
 from mimir.subsystems_dashboard import (
     REVIEWS_PER_PAGE_LIMIT,
@@ -52,7 +53,6 @@ from mimir.subsystems_dashboard.recent import (
 from mimir.threading import THREADS_SINCE_MAX_DAYS, active_threads
 from mimir.web import (
     inbox_sitemap_xml,
-    maintainers_sitemap_xml,
     meta_sitemap_xml,
     sitemap_index_xml,
     warm_latest_archive_sitemaps,
@@ -295,8 +295,8 @@ def _build_slow_global_targets(
     sitemap_base: str = "",
 ) -> list[tuple[str, object]]:
     """Slow tier global warm targets: `sitemap:meta`,
-    `sitemap:maintainers`, `most_active_subsystems_global (7d)` and
-    per-maintainer review counts.
+    `most_active_subsystems_global (7d)`, per-maintainer review counts and
+    the per-maintainer 30-day rows (which also write `sitemap:maintainers`).
 
     The aggregator reads per-inbox cache rows, so it MUST run after
     the per-inbox slow tier has populated those rows (the broker
@@ -326,10 +326,6 @@ def _build_slow_global_targets(
         targets.extend(
             [
                 ("sitemap:meta", lambda s, b=sitemap_base: meta_sitemap_xml(s, b)),
-                (
-                    "sitemap:maintainers",
-                    lambda s, b=sitemap_base: maintainers_sitemap_xml(s, b),
-                ),
             ]
         )
     targets.append(
@@ -340,6 +336,14 @@ def _build_slow_global_targets(
     )
     targets.append(("most_active_maintainers (7d)", maintainer_activity_rows))
     targets.append(("maintainer_review_counts", warm_maintainer_review_counts))
+    # Also rebuilds `sitemap:maintainers` when there is a base: its lastmods
+    # come from these rows, and a broker write may not be readable yet.
+    targets.append(
+        (
+            "maintainer_recent (30d)",
+            lambda s, b=sitemap_base: warm_maintainer_recent(s, sitemap_base=b),
+        )
+    )
     # Last, so nothing else waits behind it and an overrun costs only the
     # fill. It reads the ID lists the per-release targets above write.
     targets.append(
