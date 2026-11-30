@@ -12,14 +12,9 @@
 {%- if prev_page_url %}<link rel="prev" href="{{ prev_page_url }}">{% endif %}
 {%- if next_page_url %}<link rel="next" href="{{ next_page_url }}">{% endif %}
 {%- endblock %}
-{% block meta_description %}
-{%- set _n = total_count -%}
-{%- if total_pages > 1 -%}
-Messages {{ ((page - 1) * page_size + 1)|format_count }} to {{ [page * page_size, _n]|min|format_count }} of {{ _n|format_count }} in {{ inbox_name }}: {{ (root.subject|clean_subject or '(no subject)') | truncate(110) }}
-{%- else -%}
-All {{ _n|format_count }} message{{ '' if _n == 1 else 's' }} in {{ inbox_name }}: {{ (root.subject|clean_subject or '(no subject)') | truncate(110) }}
-{%- endif -%}
-{%- endblock %}
+{# Built in `mimir.seo.descriptions.thread_description`: counts, dates
+   and a root excerpt, filled toward the ~160-char snippet budget. #}
+{% block meta_description %}{{ meta_description }}{% endblock %}
 {% block content %}
 {# One <h1> for the page (the thread's subject); per-message headings
    below are <h2>, since each message is a section of this document

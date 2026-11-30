@@ -2562,3 +2562,61 @@ def test_thread_view_renders_a_genuine_single_message_thread(client, tmp_path):
         "folded": False,
         "last line in body": True,
     }
+
+
+def test_thread_description_carries_counts_dates_and_a_redacted_excerpt(
+    client, tmp_path, monkeypatch
+):
+    """Bing flagged thread descriptions as too short (53 to 99 chars on
+    the 2026-11-30 report). Page 1 now carries participants, the date
+    span and the root's opening prose, and every description tag hides
+    what the page hides."""
+    from tests.test_routes._helpers import _meta_value
+
+    monkeypatch.setattr(settings, "email_allowlist", ["@kernel.org"])
+    body = (
+        b"Hi all,\n"
+        b"\n"
+        b"On Mon, Joe User <joe@example.com> wrote:\n"
+        b"> Signed-off-by: Joe User <joe@example.com>\n"
+        b"\n"
+        b"This series reworks the frobnicator so that the widget path no\n"
+        b"longer takes the global lock on every call.\n"
+        b"\n"
+        b"Signed-off-by: Joe User <joe@example.com>\n"
+    )
+    assert b"joe@example.com" in body  # precondition
+    seeded = _seed_three_message_thread(
+        tmp_path,
+        "alpha",
+        authors=("a@b.example", "c@d.example", "a@b.example"),
+        bodies=(body, b"reply", b"reply"),
+    )
+    _, root_url, _ = seeded["root"]
+    html = html_lib.unescape(client.get(root_url + "/t").get_data(as_text=True))
+    descriptions = {
+        name: _meta_value(html, name)
+        for name in ("description", "og:description", "twitter:description")
+    }
+    assert len(set(descriptions.values())) == 1, descriptions
+    desc = descriptions["description"]
+    assert "3 messages from 2 participants on alpha, 2024-01-01:" in desc
+    assert "This series reworks the frobnicator" in desc
+    assert len(desc) <= 160
+    for gone in ("joe@example.com", "Hi all", "wrote:", "Signed-off-by"):
+        assert gone not in desc, gone
+
+
+def test_later_thread_pages_describe_their_slice_without_the_root_excerpt(
+    client, tmp_path, monkeypatch
+):
+    from tests.test_routes._helpers import _meta_value
+
+    monkeypatch.setattr(settings, "thread_view_render_cap", 2)
+    edges = [("d0@x", None)] + [(f"d{i}@x", "d0@x") for i in range(1, 6)]
+    seeded = seed_thread_shape(tmp_path, "alpha", edges)
+    _, root_url = seeded["d0@x"]
+    page2 = html_lib.unescape(client.get(root_url + "/t/2").get_data(as_text=True))
+    desc = _meta_value(page2, "description")
+    assert "Messages 3 to 4 of 6" in desc, desc
+    assert ":" not in desc.split(" on alpha", 1)[1], desc  # no excerpt

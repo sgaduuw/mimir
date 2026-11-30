@@ -11,6 +11,10 @@ changes, not internal refactors. Categories: **Added**,
 
 ## [Unreleased]
 
+### Changed
+
+- Thread and message page meta descriptions are longer, up to 160 characters. A thread description now gives the participant count and date span, and page 1 adds the opening prose of the first message. A message description adds the opening prose of that message. Quotes, patches, trailers and signatures are left out, and addresses are hidden as they are on the page. Bing Webmaster Tools had flagged thread descriptions as too short: the 50 pages in its report measured 53 to 99 characters.
+
 ## [5.11.0], 2026-11-27
 
 ### Changed

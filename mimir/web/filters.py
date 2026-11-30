@@ -378,6 +378,16 @@ def _clean_subject_filter(subject: str | None) -> str:
     return _SUBJECT_WS_RE.sub(" ", subject).strip()
 
 
+@bp_web.app_template_filter("meta_with_excerpt")
+def _meta_with_excerpt_filter(head: str, body: str | None) -> str:
+    """A meta description `head` followed by the opening prose of
+    `body`, redacted as the rendered body is (see
+    `mimir.seo.descriptions.body_excerpt`)."""
+    from mimir.seo.descriptions import body_excerpt, with_excerpt
+
+    return with_excerpt(head, body_excerpt(body, _redact_trailer_address))
+
+
 @bp_web.app_template_filter("display_name")
 def _display_name_filter(author: str | None) -> str:
     """Display name only, for contexts (meta-description, link cards)
