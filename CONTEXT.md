@@ -1987,9 +1987,14 @@ afterthought:
   and site-wide pages drop the inbox segment. Exceptions include the
   list landing page (`<inbox> mailing list archive | <site>`), year and
   month pages (`<inbox> archive, <period> | <site>`, #1276), and the
-  message and thread pages, which are `<subject>(truncate 50) | <site>`
-  (the inbox segment was dropped in 3.6.3 to keep message titles under
-  the ~65-char SERP budget; Bing "title too long"). Every content page
+  message page, which is `<subject>(truncate 50) | <site>` (the inbox
+  segment was dropped in 3.6.3 to keep titles under the ~65-char SERP
+  budget; Bing "title too long"). The thread page puts the inbox back,
+  `<subject> | <inbox> | <site>`, with the subject truncated so the whole
+  title fits 65 characters: each inbox's copy of a cross-posted thread is
+  self-canonical, so without the segment every copy shared one title
+  (Bing "too many pages with identical titles", 2026-11-30). Message
+  pages need no segment because their canonical is the thread page. Every content page
   leads with exactly one `<h1>` (the page's primary heading, e.g. the
   message subject in the `_message_body.html` partial); base.html and
   the nav emit no `<h1>`. Seven templates that had led with `<h2>` were

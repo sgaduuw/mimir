@@ -11,6 +11,10 @@ changes, not internal refactors. Categories: **Added**,
 
 ## [Unreleased]
 
+### Changed
+
+- Thread page titles name the inbox: `<subject> | <inbox> | <site>`. A thread cross-posted to several lists has its own page in each, and those pages shared one title, which Bing reports as duplicate titles. The subject is shortened so the whole title stays within 65 characters, page numbers included. Message page titles are unchanged.
+
 ## [5.11.0], 2026-11-27
 
 ### Changed
