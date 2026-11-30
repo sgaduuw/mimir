@@ -52,6 +52,7 @@ from mimir.patch_revisions import subject_tags
 from mimir.patch_series import slot_rank
 from mimir.patch_state import message_kind, patch_state_for_article, patch_timelines
 from mimir.seo import _json_ld_thread
+from mimir.seo.descriptions import body_excerpt, thread_description
 from mimir.store import read_messages
 from mimir.subsystems import article_paths, is_cover, subsystems_for_paths
 from mimir.threading import (
@@ -70,7 +71,11 @@ from mimir.threading import (
     unmaterialised_roots,
 )
 from mimir.web._blueprint import bp_web
-from mimir.web.filters import _clean_subject_filter, thread_summary_from
+from mimir.web.filters import (
+    _clean_subject_filter,
+    _redact_trailer_address,
+    thread_summary_from,
+)
 from mimir.web.routes._validators import (
     render_state_tag,
     revision_groups_tag,
@@ -1019,6 +1024,27 @@ def thread_view(
     # bracket (`patch_bracket`); the <title> and structured data keep the
     # whole subject.
     title_tags, title_text = subject_tags(_clean_subject_filter(root_node.subject))
+    # Page 1 leads with the root, already parsed for the body above, so
+    # the excerpt costs no read; pages 2+ do not carry the root's body.
+    root_parsed = next(
+        (p for n, p, _ in messages if n.id == root_node.id and p is not None), None
+    )
+    meta_description = thread_description(
+        subject=_clean_subject_filter(root_node.subject),
+        inbox_name=inbox.name,
+        total=total_count,
+        participants=author_count,
+        first=root_node.date,
+        last=thread_max_date,
+        page=page,
+        total_pages=total_pages,
+        page_size=cap,
+        excerpt=(
+            body_excerpt(root_parsed.body, _redact_trailer_address)
+            if page == 1 and root_parsed is not None
+            else ""
+        ),
+    )
     context = dict(
         inbox_name=inbox.name,
         current_inbox=inbox.name,
@@ -1033,6 +1059,7 @@ def thread_view(
         remaining=remaining,
         page_size=cap,
         author_count=author_count,
+        meta_description=meta_description,
         last_activity=thread_max_date,
         title_tags=title_tags,
         title_text=title_text,
