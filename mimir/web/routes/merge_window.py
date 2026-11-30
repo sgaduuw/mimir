@@ -18,7 +18,7 @@ from mimir.merge_window import (
 )
 from mimir.web._blueprint import bp_web
 from mimir.web.routes._validators import allowlist_tag
-from mimir.web.urls import _site_base
+from mimir.web.urls import _not_modified, _site_base
 
 
 def _etag(state: str, pulls_state: str, canonical_url: str, view: str) -> str:
@@ -34,14 +34,6 @@ def _etag(state: str, pulls_state: str, canonical_url: str, view: str) -> str:
         f"{state}|{pulls_state}|{canonical_url}|{allowlist_tag()}|{view}".encode(),
         digest_size=8,
     ).hexdigest()
-
-
-def _not_modified(etag: str) -> Response | None:
-    if request.if_none_match.contains_weak(etag):
-        response = Response(status=304)
-        response.set_etag(etag)
-        return response
-    return None
 
 
 @bp_web.route(MERGE_WINDOW_PATH)

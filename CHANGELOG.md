@@ -11,6 +11,10 @@ changes, not internal refactors. Categories: **Added**,
 
 ## [Unreleased]
 
+### Changed
+
+- Internal refactor, no change in behaviour: checks that were repeated in several places now each live in one shared helper. These are the page count shared by the thread pager and the sitemaps, the inbox-membership 404 and the conditional-GET 304 used by the message, thread, attachment and API routes, the subsystem path-glob SQL predicates, the daily-volume sparkline query, and the broker error text in the `admin` CLI (#1282).
+
 ## [5.12.0], 2026-11-30
 
 ### Changed

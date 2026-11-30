@@ -35,9 +35,11 @@ IDS = ["active_threads", "daily_volume", "active_reviewers"]
 
 
 def _force_shape(monkeypatch, inbox_first):
+    # `dashboard` too: daily volume runs through `dashboard._daily_series`.
+    from mimir import dashboard
     from mimir.subsystems_dashboard import reads, reviewers
 
-    for mod in (reads, reviewers):
+    for mod in (dashboard, reads, reviewers):
         monkeypatch.setattr(mod, "_inbox_first", lambda _i, **_kw: inbox_first)
 
 
