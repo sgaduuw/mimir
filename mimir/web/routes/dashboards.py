@@ -46,6 +46,7 @@ from mimir.seo import (
     _json_ld_index,
     _json_ld_subsystem,
 )
+from mimir.seo.descriptions import with_names
 from mimir.subsystems import (
     is_addressable_subsystem_name,
     subsystem_index_path,
@@ -157,6 +158,15 @@ def _body_digest_response(body: str) -> Response:
     return response
 
 
+def _busiest(inbox_summaries: list[dict]) -> list[dict]:
+    """The busiest inboxes over the last 30 days, busiest first: the front
+    page's cards and the order `/inboxes/` names them in its description."""
+    return sorted(
+        (s for s in inbox_summaries if s["messages_30d"]),
+        key=lambda s: (-s["messages_30d"], s["name"]),
+    )[:FRONT_PAGE_BUSIEST]
+
+
 @bp_web.route("/")
 def index():
     """Front page: header figures, the busiest inboxes this month, and the
@@ -210,10 +220,7 @@ def index():
             )
             if is_addressable_maintainer_address(row["address"])
         ]
-    busiest = sorted(
-        (s for s in inbox_summaries if s["messages_30d"]),
-        key=lambda s: (-s["messages_30d"], s["name"]),
-    )[:FRONT_PAGE_BUSIEST]
+    busiest = _busiest(inbox_summaries)
     base = _site_base()
     return render_template(
         "index.html",
@@ -242,13 +249,27 @@ def inboxes_page():
     with SessionLocal() as session:
         inbox_summaries = _inbox_summaries(session)
     base = _site_base()
-    return render_template(
-        "inboxes.html",
-        inbox_summaries=inbox_summaries,
-        current_inbox=None,
-        canonical_url=base + "/inboxes/",
-        page_json_ld=_json_ld_inboxes(base, [s["name"] for s in inbox_summaries]),
+    description = with_names(
+        f"{len(inbox_summaries):,} Linux kernel mailing list archives, "
+        "searchable and browsable by date.",
+        "Busiest in the last 30 days:",
+        [s["name"] for s in _busiest(inbox_summaries)],
     )
+    response = Response(
+        render_template(
+            "inboxes.html",
+            inbox_summaries=inbox_summaries,
+            description=description,
+            current_inbox=None,
+            canonical_url=base + "/inboxes/",
+            page_json_ld=_json_ld_inboxes(base, [s["name"] for s in inbox_summaries]),
+        )
+    )
+    # Body digest, as on maintainer profiles (#1289): the description, the
+    # per-inbox counts and relative ages, the pinned set and the base
+    # template's env knobs all reach the validator by construction.
+    response.add_etag()
+    return response.make_conditional(request)
 
 
 @bp_web.route("/<inbox_name>")
@@ -504,11 +525,8 @@ def _subsystem_description(
         for name in (_listing_name_filter(r.name) for r in reviewers)
         if name != "unknown sender"
     ][:DESCRIPTION_REVIEWERS]
-    if names:
-        description += f" Most active reviewers: {', '.join(names)}."
-    if len(description) > 160:
-        description = description[:157].rsplit(" ", 1)[0] + "..."
-    return description
+    # The shared budget rule: whole names only, the head clipped if nothing fits.
+    return with_names(description, "Most active reviewers:", names)
 
 
 @bp_web.route("/<inbox_name>/subsystem/<path:name>/", strict_slashes=False)
