@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ att.filename or 'attachment' }} | preview | {{ site_name }}{% endblock %}
+{% block meta_description %}Preview of {{ (att.filename or 'an unnamed attachment')|truncate(80) }} ({{ att.content_type }}), attached to a message in the {{ inbox_name }} archive.{% endblock %}
 {% block content %}
 <article>
   <header>

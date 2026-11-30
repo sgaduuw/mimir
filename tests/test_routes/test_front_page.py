@@ -614,7 +614,7 @@ def test_the_front_page_links_every_inbox_through_one_page(client, recent):
 
     r = client.get("/inboxes/")
     assert r.status_code == 200
-    assert r.headers["Cache-Control"] == "public, max-age=300"
+    assert r.headers["Cache-Control"] == "public, no-cache"
     inboxes = parse(r.get_data(as_text=True))
     assert inboxes.find("h1").text() == "All 2 inboxes"
     canonical = [

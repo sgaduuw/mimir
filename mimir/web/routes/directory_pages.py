@@ -2,7 +2,7 @@
 
 import time
 
-from flask import abort, redirect, render_template, request
+from flask import Response, abort, redirect, render_template, request
 
 from mimir.directories import maintainer_directory_rows, subsystem_directory_rows
 from mimir.directory_paths import (
@@ -13,6 +13,7 @@ from mimir.directory_paths import (
 )
 from mimir.extensions import SessionLocal
 from mimir.mailmap import rules_version
+from mimir.seo.descriptions import DESCRIPTION_MAX, _clip, with_names
 from mimir.subsystems import subsystem_index_path
 from mimir.web import filters
 from mimir.web._blueprint import bp_web
@@ -54,6 +55,69 @@ def _directory_rows(kind: str, session) -> tuple[list[dict], bool]:
     if rows and available:
         _rows_memo[kind] = (version, now + _ROWS_TTL_SEC, result)
     return result
+
+
+def _description(
+    kind: str,
+    rows: list[dict],
+    shown: list[dict],
+    *,
+    available: bool,
+    letter: str | None,
+    letter_label: str,
+    query: str,
+    search_total: int,
+) -> str:
+    """Each directory page's own meta description (#1289): the root leads
+    with this week's activity and names the busiest of the rows it shows,
+    a letter page counts its slice. `shown` is what the page renders, so
+    the names have already passed the display redaction."""
+    metric = "message_count" if kind == "subsystems" else "review_count"
+    activity = "messages" if kind == "subsystems" else "review trailers"
+    total = len(rows)
+
+    def active(entries):
+        return sum(1 for row in entries if (row[metric] or 0) > 0)
+
+    if query:
+        return _clip(
+            f"Linux kernel {kind} matching '{query}': {search_total:,} of "
+            f"{total:,} MAINTAINERS entries.",
+            DESCRIPTION_MAX,
+        )
+    if letter is not None:
+        where = (
+            "under numbers and other"
+            if letter == "other"
+            else f"starting with {letter_label}"
+        )
+        head = (
+            f"Linux kernel {kind} {where}: {len(shown):,} of {total:,} "
+            "MAINTAINERS entries"
+        )
+        if available:
+            head += f", {active(shown):,} with {activity} in the last seven days"
+        return _clip(head + ".", DESCRIPTION_MAX)
+    busy = active(rows) if available else 0
+    if not busy:
+        target = (
+            "its dashboard or mailing list" if kind == "subsystems" else "a profile"
+        )
+        return _clip(
+            f"All {total:,} Linux kernel MAINTAINERS {kind}, by initial or by "
+            f"search, each linking to {target}.",
+            DESCRIPTION_MAX,
+        )
+    if kind == "subsystems":
+        head = f"{busy:,} of {total:,} Linux kernel subsystems had messages"
+        label, names = (
+            "Busiest:",
+            [filters._subsystem_label_filter(row["name"]) for row in shown],
+        )
+    else:
+        head = f"{busy:,} of {total:,} Linux kernel maintainers gave review trailers"
+        label, names = "Most active:", [row["name"] for row in shown]
+    return with_names(head + " in the last seven days.", label, names)
 
 
 def _directory(kind: str, letter: str | None):
@@ -132,7 +196,8 @@ def _directory(kind: str, letter: str | None):
             else []
         )
     maximum = max((row[metric] or 0 for row in selected), default=0)
-    return render_template(
+    letter_label = "Numbers and other" if letter == "other" else (letter or "").upper()
+    body = render_template(
         "directory.html",
         kind=kind,
         title=kind.capitalize(),
@@ -144,9 +209,17 @@ def _directory(kind: str, letter: str | None):
         root_path=path_for(),
         canonical_url=_site_base() + canonical_path,
         letter=letter,
-        letter_label="Numbers and other"
-        if letter == "other"
-        else (letter or "").upper(),
+        letter_label=letter_label,
+        description=_description(
+            kind,
+            rows,
+            selected,
+            available=available,
+            letter=letter,
+            letter_label=letter_label,
+            query=query if searching else "",
+            search_total=search_total,
+        ),
         letters=[
             {
                 "letter": value,
@@ -166,6 +239,13 @@ def _directory(kind: str, letter: str | None):
         canonical_when_noindex=searching,
         current_inbox=None,
     )
+    # Body digest, as on maintainer profiles: the description and the rows
+    # follow warmed activity, the rules version and env knobs alike, and a
+    # digest of what was rendered carries every one of them by construction.
+    # A 304 still renders, which costs little next to the memoised rows.
+    response = Response(body)
+    response.add_etag()
+    return response.make_conditional(request)
 
 
 @bp_web.route(subsystem_directory_path(), strict_slashes=False)
