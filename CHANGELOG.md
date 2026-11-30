@@ -18,6 +18,7 @@ changes, not internal refactors. Categories: **Added**,
 
 ### Changed
 
+- Subsystem dashboards (`/<inbox>/subsystems/<name>/`) describe their own data in the meta description (patches this week, reviewed patches awaiting pickup, the most active reviewers, by display name only) instead of a fixed sentence, carry `CollectionPage` structured data whose `dateModified` is the same date as the inbox sitemap's `<lastmod>`, and are served `public, no-cache` with an ETag over the rendered body (was `public, max-age=600` with no validator), so conditional requests get a 304 until the page changes. No new queries: the weekly figure and the date come from the activity row the sitemap already reads (#1286).
 - Maintainer profiles are served `public, no-cache` with an ETag over the rendered body (was `public, max-age=600` with no validator), so conditional requests get a 304 until the page changes. The meta description leads with the 30-day message and review totals, and the structured data names the maintained subsystems as `knowsAbout`. The recent-messages section no longer depends on someone having fetched the maintainer's Atom feed.
 - The `sitemap:maintainers` slow warm target is folded into `maintainer_recent (30d)`, which writes the sitemap from the rows it computes.
 

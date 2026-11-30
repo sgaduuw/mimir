@@ -2990,9 +2990,10 @@ image. `allowlist_tag()` in `_validators.py` puts it into
 `render_state_tag` (message and thread pages and their `.md` forms), the
 `/merge-window` ETag (its author lines name a nameless allowlisted sender
 by address) and the thread view's body fragment (#900). The MAINTAINERS
-half of the allowlist moves with `rules_version`.
+half of the allowlist moves with `rules_version`. The subsystem dashboard
+(#1286) covers it through its body digest.
 `tests/test_routes/test_allowlist_etag.py` removes a token on each of the
-five surfaces and asserts a 200 whose body no longer shows the address.
+six surfaces and asserts a 200 whose body no longer shows the address.
 Known exceptions: time-relative output (the activity chip ages within the TTL;
 no validator can carry `now()`), and the related-patches and
 related-discussions lists, which are cached by id and are not validator
@@ -3061,6 +3062,24 @@ and a template. So `add_etag()` over the rendered bytes makes every input,
 present and future, a validator input by construction, and the "keyed by the
 ETag content" rule holds trivially because the content IS the body. A 304
 saves bandwidth, not work. Use this shape only where the render is that cheap.
+
+The per-inbox subsystem dashboard (#1286) uses the same shape for a different
+reason. Its six sections each come from a cache keyed by inbox and subsystem
+(`get_or_compute`, most with a one-hour TTL), its lifecycle badges from the
+five-minute per-article cache, and only the Subsystem row and its maintainers
+and paths are read live. An input-based validator would have to read every one
+of those caches to know their state, which is the whole request, so a 304 could
+not skip the work anyway; before #1286 every revisit was a full 200, so the
+digest costs nothing it did not already. It also settles the cache-keying rule
+without rekeying six caches: when a section row expires and the recomputed
+section differs, the body and the tag move together, and while the rows hold, a
+304 is truthful. `test_a_cached_section_never_changes_under_an_unchanged_etag`
+primes with a normal request, adds a patch, checks the held body keeps its tag,
+then expires (not deletes) the cache rows and requires the new patch and a new
+tag. The page's `dateModified` and description count read the cached seven-day
+activity row the inbox sitemap dates the page by
+(`subsystem_activity_in_inbox`, same first case-insensitive match the sitemap's
+dedup keeps), so the structured date and `<lastmod>` are one value.
 ## Version source of truth
 
 `pyproject.toml`'s `version` field. Read at runtime via

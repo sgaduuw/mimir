@@ -3,8 +3,9 @@
 `_json_ld_index` (`/`), `_json_ld_inboxes` (`/inboxes/`), `_json_ld_inbox` (`/<inbox>/`),
 `_json_ld_message` (message page, the only one with a `@graph`:
 `DiscussionForumPosting` + `BreadcrumbList`), `_json_ld_search`
-(rendered `?q=…` results page), and `_json_ld_author`
-(`/<inbox>/author/<sub>`).
+(rendered `?q=…` results page), `_json_ld_author`
+(`/<inbox>/author/<sub>`), and `_json_ld_subsystem`
+(`/<inbox>/subsystems/<name>/`).
 
 A few helpers reach back into `mimir.web` for the shared display
 filters (`_msg_url`, `_redact_trailer_address`).
@@ -560,3 +561,25 @@ def _json_ld_thread(
         canonical_url=canonical_url,
         crumbs=crumbs,
     )
+
+
+def _json_ld_subsystem(
+    canonical_url: str, name: str, description: str, date_modified=None
+) -> dict:
+    """schema.org CollectionPage for `/<inbox>/subsystems/<name>/`.
+
+    `date_modified` is the newest matching patch from the cached 7-day
+    activity row, the same value the per-inbox sitemap uses as `<lastmod>`,
+    so the two cannot disagree. Absent when that row is cold or empty; the
+    sitemap leaves the page out then too.
+    """
+    payload = {
+        "@context": "https://schema.org",
+        "@type": "CollectionPage",
+        "name": name,
+        "url": canonical_url,
+        "description": description,
+    }
+    if date_modified is not None:
+        payload["dateModified"] = aware_utc(date_modified).isoformat()
+    return payload

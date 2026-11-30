@@ -4,7 +4,7 @@
   `/sitemap-maintainers.xml` and the archive pages (XML rendering +
   per-inbox-latest helper).
 - `json_ld`: schema.org payload builders, one per page shape (index,
-  inbox, message, search, author).
+  inbox, message, search, author, subsystem).
 - `atom`: Atom 1.0 feed renderer used by inbox, author and maintainer feeds.
 - `feed_data`: bounded listings and cached canonical destinations shared by
   feeds and their warm targets.
@@ -30,6 +30,7 @@ from mimir.seo.json_ld import (
     _json_ld_index,
     _json_ld_message,
     _json_ld_search,
+    _json_ld_subsystem,
     _json_ld_thread,
 )
 from mimir.seo.sitemaps import (
@@ -52,6 +53,7 @@ __all__ = [
     "_json_ld_index",
     "_json_ld_message",
     "_json_ld_search",
+    "_json_ld_subsystem",
     "_json_ld_thread",
     "archive_sitemap_xml",
     "atom_response",

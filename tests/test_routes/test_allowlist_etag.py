@@ -40,6 +40,20 @@ def _merge_window(client, tmp_path, inbox_name):
     return f"{MERGE_WINDOW_PATH}/subsystems/no-subsystem"
 
 
+def _subsystem(client, tmp_path, inbox_name):
+    from tests.test_routes._helpers import _seed_subsystem
+
+    _seed_subsystem("BCACHEFS", "Supported", files=["fs/bcachefs/"])
+    _ingest_one_article(
+        tmp_path,
+        inbox_name,
+        "al-sub@x",
+        author=ADDRESS,
+        body=b"diff --git a/fs/bcachefs/a.c b/fs/bcachefs/a.c\n@@ -1 +1 @@\n-x\n+y\n",
+    )
+    return f"/{inbox_name}/subsystems/bcachefs/"
+
+
 @pytest.mark.parametrize(
     ("page", "md"),
     [
@@ -48,8 +62,9 @@ def _merge_window(client, tmp_path, inbox_name):
         (_thread, False),
         (_thread, True),
         (_merge_window, False),
+        (_subsystem, False),
     ],
-    ids=["message", "message.md", "thread", "thread.md", "merge-window"],
+    ids=["message", "message.md", "thread", "thread.md", "merge-window", "subsystem"],
 )
 def test_removing_an_allowlist_token_moves_the_etag(
     client, tmp_path, inbox_name, monkeypatch, page, md

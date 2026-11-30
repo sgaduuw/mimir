@@ -94,6 +94,15 @@ posting across inboxes and paths, separately from its matching count. Quiet
 patches start collapsed; ownership, file inclusions/exclusions and reviewer
 activity sit in a sidebar that stacks on smaller screens.
 
+A dashboard's meta description quotes its own figures: patches this week (from
+the cached seven-day activity row the inbox sitemap also reads), reviewed
+patches awaiting pickup, and up to three active reviewers by display name. A
+cold or empty figure is left out. Its `CollectionPage` structured data carries
+the same description and, when that activity row exists, a `dateModified` equal
+to the sitemap `<lastmod>`. Dashboards are served `public, no-cache` with an
+ETag digesting the rendered body, so a matching revalidation is a 304 and any
+change to what the page shows, configuration included, moves the tag.
+
 The subsystem index lists addressable active subsystems in activity order,
 with seven-day message counts, proportional bars, maintainer summaries and
 last-activity dates. Its columns stack on phones. It can be empty before a
