@@ -10,15 +10,14 @@ def test_directory_roots_are_pages_even_without_entries(client):
     for path in ("/subsystems/", "/maintainers/"):
         response = client.get(path)
         assert response.status_code == 200
-        assert response.headers["Cache-Control"] == "public, max-age=300"
+        assert response.headers["Cache-Control"] == "public, no-cache"
         strip = parse(response.get_data(as_text=True)).find(
             "nav", cls="directory-letters"
         )
         assert len(strip.find_all("span", **{"aria-disabled": "true"})) == 27
         assert strip.find_all("a") == []
-        assert (
-            "ETag" not in response.headers and "Last-Modified" not in response.headers
-        )
+        # A body digest (#1289), never a date the cache-only rows cannot vouch for.
+        assert "ETag" in response.headers and "Last-Modified" not in response.headers
 
 
 def test_unknown_legacy_subsystem_does_not_redirect_to_a_404(client):

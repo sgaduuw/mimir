@@ -168,3 +168,18 @@ def archive_description(head: str, subjects: list[str]) -> str:
             break
         sep = "; "
     return _clip(out if out.endswith((".", "?", "!")) else out + ".", DESCRIPTION_MAX)
+
+
+def with_names(head: str, label: str, names) -> str:
+    """`head label a, b, c.`, taking names in order while the whole stays
+    inside `DESCRIPTION_MAX`, or `head` alone (clipped) when none fits.
+    Directory pages lead with their figures and spend the rest of the
+    budget on the busiest entries, which is what differs week to week."""
+    picked: list[str] = []
+    for name in names:
+        if len(f"{head} {label} {', '.join([*picked, name])}.") > DESCRIPTION_MAX:
+            break
+        picked.append(name)
+    if not picked:
+        return _clip(head, DESCRIPTION_MAX)
+    return f"{head} {label} {', '.join(picked)}."

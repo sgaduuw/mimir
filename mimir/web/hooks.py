@@ -72,12 +72,14 @@ def _inject_template_globals() -> dict:
 # minute to surface; pagination and 404s/redirects skip caching.
 _CACHE_CONTROL_BY_ENDPOINT = {
     "web.index": "public, max-age=300",
-    "web.inboxes_page": "public, max-age=300",
-    "web.subsystem_directory": "public, max-age=300",
-    "web.maintainer_directory": "public, max-age=300",
+    # The directories set a body-digest ETag (#1289), so revalidate.
+    "web.inboxes_page": "public, no-cache",
+    "web.subsystem_directory": "public, no-cache",
+    "web.maintainer_directory": "public, no-cache",
     "web.release_history_index": "public, max-age=300",
     "web.release_history_detail": "public, max-age=300",
-    "web.inbox_dashboard": "public, max-age=60",
+    # The route sets a body-digest ETag (#1287), so revalidate every time.
+    "web.inbox_dashboard": "public, no-cache",
     "web.daily_today": "public, max-age=60",
     "web.daily_yesterday": "public, max-age=600",
     "web.threads_since_view": "public, max-age=600",

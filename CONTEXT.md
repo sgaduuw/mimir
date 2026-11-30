@@ -3067,6 +3067,21 @@ and a template. So `add_etag()` over the rendered bytes makes every input,
 present and future, a validator input by construction, and the "keyed by the
 ETag content" rule holds trivially because the content IS the body. A 304
 saves bandwidth, not work. Use this shape only where the render is that cheap.
+
+`/inboxes/`, `/subsystems/` and `/maintainers/` (with their letter and
+search pages) took the same shape in #1289, when their meta descriptions
+started naming this week's busiest entries. Their rows are a memoised
+cache read and the render is one list, so the digest is the cheap and
+complete choice. `/inboxes/` renders relative ages ("3 hours ago"), so its
+ETag also moves as those tick over, which is the page changing, not noise.
+
+**The inbox landing page (`/<inbox>/`) takes the same shape (#1287).** Every
+section is a cache read (active threads, pull requests, releases, history,
+stats, sparkline, active subsystems) except the newest-messages listing, an
+index walk of ten rows, so a 304 skips no render worth keeping. Its weekly
+meta description is built from the same values the body renders, so it needs
+no input of its own. Its header's "Latest 2h ago" is relative time, so the tag
+also moves as that text ticks over; that is the body changing, not churn.
 ## Version source of truth
 
 `pyproject.toml`'s `version` field. Read at runtime via

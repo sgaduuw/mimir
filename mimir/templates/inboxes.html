@@ -3,6 +3,7 @@
 {% from "_breadcrumb.html" import breadcrumb %}
 {% set crumbs = [(site_name, url_for('web.index')), ('Inboxes', none)] %}
 {% block title %}All inboxes | {{ site_name }}{% endblock %}
+{% block meta_description %}{{ description }}{% endblock %}
 {% block content %}
 <section class="inboxes">
   {{ breadcrumb(crumbs) }}

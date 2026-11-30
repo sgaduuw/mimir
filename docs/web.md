@@ -174,7 +174,7 @@ its canonical message URL; a wrong date or an unknown list still returns 404.
 | --- | --- |
 | `/` | Header figures, a Message-ID lookup form, the merge window's figures, the five latest mainline releases, the eight busiest inboxes this month, active subsystems and maintainer activity this week, and a link to every inbox |
 | `/inboxes/` | Every inbox on one line, pinned inboxes first (filter and sort need JavaScript) |
-| `/<inbox>/` | Inbox dashboard |
+| `/<inbox>/` | Inbox dashboard: active threads, recent messages, pull requests, release announcements, active subsystems; `public, no-cache` with a body-digest ETag, and a meta description of the last seven days |
 | `/<inbox>/today`, `/<inbox>/yesterday` | UTC daily views, 100 threads per page (`?page=2`) |
 | `/<inbox>/since/<date>` | Activity since an ISO date (`YYYY-MM-DD`), limited to the last 90 days |
 | `/<inbox>/<YYYY>/`, `/<inbox>/<YYYY>/<MM>/` | Year and month archives |
