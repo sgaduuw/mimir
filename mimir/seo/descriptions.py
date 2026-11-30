@@ -1,4 +1,4 @@
-"""Meta descriptions for thread pages.
+"""Meta descriptions for thread pages and the month and year archives.
 
 The old thread description was `All N messages in <inbox>: <subject>`,
 which Bing Webmaster Tools flagged as too short across the thread pages
@@ -11,7 +11,11 @@ it has already parsed. No extra read is spent on this.
 """
 
 from mimir.rendering import parse_blocks
-from mimir.rendering.linkify import _TRAILER_LINE_RE, plain_line
+from mimir.rendering.linkify import (
+    _TRAILER_LINE_RE,
+    _hide_bare_addresses,
+    plain_line,
+)
 
 # Upper bound, not a target length. Past ~160 both engines cut the
 # snippet themselves, mid-word.
@@ -128,6 +132,42 @@ def with_excerpt(head: str, excerpt: str) -> str:
     if excerpt and room >= _MIN_EXCERPT:
         return f"{head}: {_clip(excerpt, room)}"
     return _clip(head + ".", DESCRIPTION_MAX)
+
+
+def description_subject(subject: str | None, redactor) -> str:
+    """A thread subject for an archive description: header folding
+    collapsed, as `clean_subject` shows it, and every address-shaped
+    token the page's redactor hides replaced by what it returns. The
+    whole subject is redacted before any clipping, so a cut can never
+    leave half an address that no longer looks like one.
+    `_hide_bare_addresses` scans with bounded runs, so a hostile
+    subject costs linear time."""
+    return " ".join(_hide_bare_addresses(subject or "", redactor).split())
+
+
+def archive_description(head: str, subjects: list[str]) -> str:
+    """`head. Top threads: a; b; c.` at most `DESCRIPTION_MAX` characters,
+    for the month and year archives.
+
+    Subjects come busiest first and are added while they fit whole; the
+    first one is clipped rather than dropped when it alone is too long,
+    since some subject beats none. The head is the page's own counts,
+    so each inbox-period gets a distinct description."""
+    out = head
+    sep = ". Top threads: "
+    for subject in filter(None, subjects):
+        candidate = f"{out}{sep}{subject}"
+        if len(candidate) + 1 <= DESCRIPTION_MAX:
+            out = candidate
+        elif out == head:
+            room = DESCRIPTION_MAX - len(out) - len(sep) - 1
+            if room >= _MIN_EXCERPT:
+                out = f"{out}{sep}{_clip(subject, room)}"
+            break
+        else:
+            break
+        sep = "; "
+    return _clip(out if out.endswith((".", "?", "!")) else out + ".", DESCRIPTION_MAX)
 
 
 def with_names(head: str, label: str, names) -> str:

@@ -348,15 +348,19 @@ def _cached_git(release: Release) -> tuple[ReleaseFacts, list[str] | None] | Non
 FRONT_RELEASES_KEY = "release_history:front_releases"
 FRONT_RELEASES_TTL_SEC = 3600
 FRONT_RELEASES_LIMIT = 5
+# Every listed release in the same shape, newest first, for the year archives
+# (#1288). A separate row rather than a longer front row, so a web worker and
+# a warmer of different releases never disagree on what one key holds.
+LISTED_RELEASES_KEY = "release_history:listed_releases:v1"
 
 
 class _NothingListed(Exception):
     """No release is listed yet, so there is no row worth caching."""
 
 
-def _front_releases_row() -> list[list[str]]:
+def _listed_releases_row() -> list[list[str]]:
     """Refs and cached rows only; never `git_facts`, which can walk."""
-    listed = recorded_history(release_catalog()).listed[:FRONT_RELEASES_LIMIT]
+    listed = recorded_history(release_catalog()).listed
     if not listed:
         raise _NothingListed
     return [
@@ -366,21 +370,35 @@ def _front_releases_row() -> list[list[str]]:
     ]
 
 
+def _front_releases_row() -> list[list[str]]:
+    return _listed_releases_row()[:FRONT_RELEASES_LIMIT]
+
+
 def warm_front_releases(session: Session) -> None:
-    """Fast-tier target. Called without `force`: a warm row costs one read.
-    An empty result is not cached: a fresh host would hide the strip for the
-    whole TTL after its first real warm."""
-    try:
-        cache.get_or_compute(
-            session, FRONT_RELEASES_KEY, FRONT_RELEASES_TTL_SEC, _front_releases_row
-        )
-    except _NothingListed:
-        pass
+    """Fast-tier target for both release rows. Called without `force`: a
+    warm row costs one read. An empty result is not cached: a fresh host
+    would hide the strip for the whole TTL after its first real warm."""
+    for key, compute in (
+        (FRONT_RELEASES_KEY, _front_releases_row),
+        (LISTED_RELEASES_KEY, _listed_releases_row),
+    ):
+        try:
+            cache.get_or_compute(session, key, FRONT_RELEASES_TTL_SEC, compute)
+        except _NothingListed:
+            pass
 
 
 def front_releases() -> list[list[str]]:
     """The strip's row, empty while cold. A cache read, nothing else."""
     return cache.get(FRONT_RELEASES_KEY) or []
+
+
+def releases_tagged_in(year: int) -> list[list[str]]:
+    """Listed releases tagged in `year`, oldest first, as `[tag, date]`.
+    A cache read, nothing else: empty while the row is cold."""
+    prefix = f"{year:04d}-"
+    rows = cache.get(LISTED_RELEASES_KEY) or []
+    return [row for row in reversed(rows) if row[1].startswith(prefix)]
 
 
 def git_facts(release: Release) -> tuple[ReleaseFacts, list[str] | None]:

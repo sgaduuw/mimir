@@ -16,7 +16,8 @@ message bodies and attachments from the mirrors when you open them.
 
 ## What you can do
 
-- **Read conversations.** Browse daily and monthly archives, filter patches, pull
+- **Read conversations.** Browse daily and monthly archives, and yearly ones
+  with the year's busiest threads, subsystems and releases. Filter patches, pull
   requests or threads with no replies in the selected window, search subjects
   and authors, or open a pasted Message-ID or lore.kernel.org link. Read a
   whole thread with quoted replies folded away.

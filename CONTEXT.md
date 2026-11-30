@@ -2142,6 +2142,12 @@ afterthought:
   existing current-time `<updated>` fallback, so their body and ETag change as
   time advances. These responses have no origin `Last-Modified`; date-only
   conditions stay 200. The benefit is reduced transfer, not skipped rendering.
+  Since #1288 the archives also render cached highlights (the year's busiest
+  threads and subsystems, the listed-releases row) and a description whose
+  redaction reads the allowlist, a config knob. The body digest covers all of
+  them by construction. The year row's key carries the rules version and the
+  display caps, so a MAINTAINERS reload or a cap change reads cold rather than
+  rendering the old row under a new validator for up to its 30-day TTL.
 - **301, not 302**, on Message-ID lookup redirects (`/m/<id>` and
   `/<inbox>/m/<id>`). Cache-Control headers are also set on the
   redirect responses.
