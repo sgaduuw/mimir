@@ -328,9 +328,12 @@ with a two-hour TTL. With `SITE_BASE_URL` set the same target rebuilds
 matches the profile's `dateModified`; the separate `sitemap:maintainers` slow
 target is gone. A MAINTAINERS reload refills the rows as well; the sitemap
 dates follow on the next slow warm. Changing `THREAD_VIEW_RENDER_CAP` or
-`CANONICAL_DEMOTED_INBOXES` leaves the sections absent until that warm. The
-30-day pass cost is not yet measured on production; the seven-day union took
-0.78 s on 2026-11-16.
+`CANONICAL_DEMOTED_INBOXES` leaves the sections absent until that warm. On
+production, 2026-11-30, the window held 216,643 articles and 61,860 review
+trailers; the two queries took 0.07 s and 0.46 s in `sqlite3`. Parsing the
+authors in Python is the larger part (about 1.7 s for 216k `parseaddr` calls
+on a laptop, unmeasured on the host); the broker's warm breakdown line for the
+target is the real figure.
 
 The read-only production measurement on 2026-11-02 covered all 2070 eligible
 addresses: 3.950 seconds of summed query time, 4.067 seconds wall time for reads

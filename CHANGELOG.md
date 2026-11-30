@@ -13,7 +13,7 @@ changes, not internal refactors. Categories: **Added**,
 
 ### Added
 
-- Maintainer profiles (`/maintainers/<address>`) show the last 30 days of activity: the newest 15 messages the maintainer sent and the newest 15 messages carrying their Reviewed-by, Acked-by or Tested-by, with window totals. They also show the maintainer's pull requests to Linus this cycle with their state, a seven-day message count, busiest inbox and last activity for each maintained subsystem, and links to co-maintainers. A new hourly slow-tier target, `maintainer_recent (30d)`, computes all of it; requests only read the cache. Its 30-day cost is not measured on production yet.
+- Maintainer profiles (`/maintainers/<address>`) show the last 30 days of activity: the newest 15 messages the maintainer sent and the newest 15 messages carrying their Reviewed-by, Acked-by or Tested-by, with window totals. They also show the maintainer's pull requests to Linus this cycle with their state, a seven-day message count, busiest inbox and last activity for each maintained subsystem, and links to co-maintainers. A new hourly slow-tier target, `maintainer_recent (30d)`, computes all of it; requests only read the cache. On production (2026-11-30) the window held 216,643 articles and 61,860 review trailers; its two queries took about half a second, with author parsing in Python on top.
 - Each `/sitemap-maintainers.xml` entry carries a `<lastmod>`: the date of the profile's newest 30-day posting or review, the same date as the page's structured-data `dateModified`. Profiles with no activity in the window stay undated.
 
 ### Changed
