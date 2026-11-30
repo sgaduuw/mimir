@@ -445,8 +445,11 @@ stored locally; native links and forms remain usable without JavaScript.
 Successful month archive pages send `Cloudflare-CDN-Cache-Control` with
 `max-age=600` for the current or a future month, `max-age=3600` for the
 previous month, and `max-age=604800` for older months, using the UTC date.
-Browser caching stays `Cache-Control: public, max-age=600`. Year archives
-do not send this edge header. Filters keep their own query-string URLs;
+Browser caching stays `Cache-Control: public, max-age=600`. A closed year
+archive sends the same header with its sitemap entry's origin TTL: one hour
+for the year just ended, two weeks inside the following year, 30 days after
+that. The open year sends none, as before (#1288). Filters keep their own
+query-string URLs;
 month pages have no separate HTMX representation. Both year and month archives
 use strong ETags of their rendered HTML for GET and HEAD. Matching tags return
 304 with the current cache headers. Body changes, including display settings,

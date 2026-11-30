@@ -350,6 +350,10 @@ pre.body-text-block {
 }
 .year-row a { display: flex; align-items: center; min-height: 2.75rem; }
 .year-row--empty { color: var(--pico-muted-color); }
+/* The year's busiest threads, subsystems and releases (#1288): plain
+   lists under the month rows, held to the same measure. */
+.year-highlights { max-width: 900px; margin-top: 2rem; }
+.year-list li { overflow-wrap: anywhere; }
 
 /* =====================================================================
    Badge primitive

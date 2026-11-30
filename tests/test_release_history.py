@@ -1402,6 +1402,7 @@ def test_nothing_listed_or_no_catalog_writes_no_row(releases, session, monkeypat
     history = _warm_front(session, releases, monkeypatch, record=False)
     assert history.recorded_history(history.release_catalog()).listed == []
     assert cache.get(history.FRONT_RELEASES_KEY) is None
+    assert cache.get(history.LISTED_RELEASES_KEY) is None
 
     monkeypatch.setattr(history, "_linus_path", lambda: None)
     assert history.release_catalog() == []
@@ -1440,3 +1441,17 @@ def test_front_strip_lists_the_newest_listed_release_first(
     _record(SessionLocal, later, "art71@example.com")
     _warm_front(session, releases, monkeypatch)
     assert [tag for tag, _ in history.front_releases()] == ["v7.1", "v7.0"]
+
+
+def test_fast_tier_fills_the_year_archive_release_row(releases, session, monkeypatch):
+    """The year archives read every listed release from their own row
+    (#1288), dated as the front strip dates them, and grouped by year."""
+    from mimir import cache
+    from mimir import release_history as history
+
+    _warm_front(session, releases, monkeypatch)
+    rows = cache.get(history.LISTED_RELEASES_KEY)
+    assert rows == history.front_releases() == [["v7.0", rows[0][1]]]
+    year = int(rows[0][1][:4])
+    assert history.releases_tagged_in(year) == rows
+    assert history.releases_tagged_in(year - 1) == []

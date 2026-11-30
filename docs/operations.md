@@ -136,6 +136,12 @@ Set these rule options:
 - **Cache key:** Keep the default, including the complete query string.
   Ignoring `filter` would mix filtered and unfiltered pages.
 
+Closed year archives (`/<inbox>/<YYYY>/`) send the header too, up to 30 days
+for a year that ended more than twelve months ago, and none for the open year.
+To cache them, add `http.request.uri.path matches r"^/[^/]+/[0-9]{4}/$"` to
+the same rule. Late mail or a MAINTAINERS reload then reaches an old year page
+up to a month late at the edge.
+
 Check that no later matching rule overrides these settings. Cloudflare
 consumes the Cloudflare-specific header, so inspect it at the origin and
 use `CF-Cache-Status` and `Age` at the public URL. Request an old month twice:
