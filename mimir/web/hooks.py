@@ -77,7 +77,8 @@ _CACHE_CONTROL_BY_ENDPOINT = {
     "web.maintainer_directory": "public, max-age=300",
     "web.release_history_index": "public, max-age=300",
     "web.release_history_detail": "public, max-age=300",
-    "web.inbox_dashboard": "public, max-age=60",
+    # The route sets a body-digest ETag (#1287), so revalidate every time.
+    "web.inbox_dashboard": "public, no-cache",
     "web.daily_today": "public, max-age=60",
     "web.daily_yesterday": "public, max-age=600",
     "web.threads_since_view": "public, max-age=600",

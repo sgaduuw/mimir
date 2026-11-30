@@ -3063,6 +3063,14 @@ present and future, a validator input by construction, and the "keyed by the
 ETag content" rule holds trivially because the content IS the body. A 304
 saves bandwidth, not work. Use this shape only where the render is that cheap.
 
+**The inbox landing page (`/<inbox>/`) takes the same shape (#1287).** Every
+section is a cache read (active threads, pull requests, releases, history,
+stats, sparkline, active subsystems) except the newest-messages listing, an
+index walk of ten rows, so a 304 skips no render worth keeping. Its weekly
+meta description is built from the same values the body renders, so it needs
+no input of its own. Its header's "Latest 2h ago" is relative time, so the tag
+also moves as that text ticks over; that is the body changing, not churn.
+
 The per-inbox subsystem dashboard (#1286) uses the same shape for a different
 reason. Its six sections each come from a cache keyed by inbox and subsystem
 (`get_or_compute`, most with a one-hour TTL), its lifecycle badges from the
@@ -3080,6 +3088,7 @@ tag. The page's `dateModified` and description count read the cached seven-day
 activity row the inbox sitemap dates the page by
 (`subsystem_activity_in_inbox`, same first case-insensitive match the sitemap's
 dedup keeps), so the structured date and `<lastmod>` are one value.
+
 ## Version source of truth
 
 `pyproject.toml`'s `version` field. Read at runtime via
