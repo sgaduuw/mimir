@@ -5,7 +5,7 @@ from dulwich.objects import Blob
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 
-from mimir.mainline import load_maintainers
+from mimir.mainline import compose_rules_key, load_maintainers
 from mimir.models import MainlineState, Subsystem
 from tests.test_cli_maintainers import _build_mainline_repo
 
@@ -63,10 +63,10 @@ def test_unchanged_blob_requires_force_to_populate_and_each_force_moves_generati
 ):
     path = tmp_path / "linux.git"
     _build_mainline_repo(path, SOURCE)
-    blob_sha = Blob.from_string(SOURCE).id.decode()
+    rules_key = compose_rules_key(Blob.from_string(SOURCE).id.decode())
     with seeded_db() as session:
         session.add(Subsystem(name="OLD", status="Maintained"))
-        session.add(MainlineState(tree_name="linus", last_commit_sha=blob_sha))
+        session.add(MainlineState(tree_name="linus", last_commit_sha=rules_key))
         session.commit()
     assert load_maintainers(path)[0] is False
     with seeded_db() as session:
@@ -77,7 +77,7 @@ def test_unchanged_blob_requires_force_to_populate_and_each_force_moves_generati
             assert len(_mapping(session)) == 3
             assert (
                 session.get(MainlineState, "linus").last_commit_sha
-                == f"{blob_sha}.{generation}"
+                == f"{rules_key}.{generation}"
             )
         assert load_maintainers(path)[0] is False
 
@@ -162,12 +162,12 @@ def test_population_cli_uses_a_separate_broker_and_bypasses_cadence_without_walk
     assert result.returncode == 0, result.stderr
     tree = tmp_path / "linux.git"
     head = _build_mainline_repo(tree, SOURCE)
-    blob_sha = Blob.from_string(SOURCE).id.decode()
+    rules_key = compose_rules_key(Blob.from_string(SOURCE).id.decode())
     with sqlite3.connect(db) as conn:
         conn.execute(
             "INSERT INTO mainline_state(tree_name,last_commit_sha,last_walked_at,commits_walked_to_sha) "
             "VALUES('linus',?,datetime('now'),'do-not-walk')",
-            (blob_sha,),
+            (rules_key,),
         )
     with tempfile.TemporaryDirectory(prefix="mimir-lists-", dir="/tmp") as scratch:
         socket = Path(scratch) / "b.sock"
@@ -257,7 +257,7 @@ def test_population_cli_uses_a_separate_broker_and_bypasses_cadence_without_walk
                         )
                         assert conn.execute(
                             "SELECT last_commit_sha,commits_walked_to_sha FROM mainline_state WHERE tree_name='linus'"
-                        ).fetchone() == (f"{blob_sha}.{generation}", "do-not-walk")
+                        ).fetchone() == (f"{rules_key}.{generation}", "do-not-walk")
                         assert (
                             conn.execute(
                                 "SELECT count(*) FROM mainline_commits"

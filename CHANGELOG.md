@@ -11,6 +11,12 @@ changes, not internal refactors. Categories: **Added**,
 
 ## [Unreleased]
 
+## [5.13.1], 2026-12-01
+
+### Fixed
+
+- Trailers written with `torvalds@linuxfoundation.org`, a misspelling of Linus Torvalds's address, now fold into his identity, so their Acked-by count toward his maintainer profile, front-page review count and reviewer page. Production held 148 such trailers on 2026-12-01, 12 of them Acked-by. Mimir reads a short list of its own `.mailmap` lines after the kernel's, for public aliases upstream does not carry, and this is the first. The pairs reload on the first MAINTAINERS check after the upgrade, which also moves the rules version, so cached counts and message-page ETags keyed by it refresh once.
+
 ## [5.13.0], 2026-12-01
 
 ### Added
@@ -7016,7 +7022,7 @@ indexer line (post-rewrite from the early NNTP/mongo prototype).
 - `git clone` argv hardened against manifest-driven injection.
 - Pinned CDN assets with SRI hashes.
 
-[Unreleased]: https://github.com/sgaduuw/mimir/compare/v5.13.0...HEAD
+[Unreleased]: https://github.com/sgaduuw/mimir/compare/v5.13.1...HEAD
 [3.11.1]: https://github.com/sgaduuw/mimir/releases/tag/v3.11.1
 [3.11.0]: https://github.com/sgaduuw/mimir/releases/tag/v3.11.0
 [3.10.1]: https://github.com/sgaduuw/mimir/releases/tag/v3.10.1
