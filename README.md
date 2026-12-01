@@ -32,8 +32,10 @@ message bodies and attachments from the mirrors when you open them.
   and archived discussions. The front page also ranks current maintainers by
   messages authored in the past seven days, with review-trailer counts and
   links to their profiles, which show each maintainer's last 30 days of
-  postings and reviews, their pull requests to Linus and their co-maintainers. Browse every current subsystem and maintainer through
-  the searchable directories at `/subsystems/` and `/maintainers/`, including quiet entries, and every inbox at `/inboxes/`.
+  postings and reviews, their pull requests to Linus and their
+  co-maintainers. Browse every current subsystem and maintainer through the
+  searchable directories at `/subsystems/` and `/maintainers/`, including
+  quiet entries, and every inbox at `/inboxes/`.
 - **Archive several lists.** Cross-posted messages share an index entry,
   while each list keeps its own thread view. Updates are incremental.
 - **Make the archive discoverable.** Atom feeds, sitemaps, stable message

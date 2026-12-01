@@ -11,6 +11,8 @@ changes, not internal refactors. Categories: **Added**,
 
 ## [Unreleased]
 
+## [5.13.0], 2026-12-01
+
 ### Added
 
 - Maintainer profiles (`/maintainers/<address>`) show the last 30 days of activity: the newest 15 messages the maintainer sent and the newest 15 messages carrying their Reviewed-by, Acked-by or Tested-by, with window totals. They also show the maintainer's pull requests to Linus this cycle with their state, a seven-day message count, busiest inbox and last activity for each maintained subsystem, and links to co-maintainers. A new hourly slow-tier target, `maintainer_recent (30d)`, computes all of it except the co-maintainer list; requests only read the cache, and compute only that list on a miss (one indexed query, cached with the MAINTAINERS rules version). On production (2026-11-30) the window held 216,643 articles and 61,860 review trailers; its two queries took about half a second, with author parsing in Python on top.
@@ -25,6 +27,7 @@ changes, not internal refactors. Categories: **Added**,
 - The `sitemap:maintainers` slow warm target is folded into `maintainer_recent (30d)`, which writes the sitemap from the rows it computes.
 - `/inboxes/`, `/subsystems/` and `/maintainers/` have their own meta descriptions instead of the home page's: the inbox count and the busiest lists over 30 days, or this week's active count and the busiest subsystems or most active reviewers. Their letter and search pages count their own slice, and attachment previews name the file (#1289). The three directories are served `public, no-cache` with an ETag over the rendered body (was `public, max-age=300` with no validator). A test now fails if any page template other than the home page falls back to the default description.
 - Inbox landing pages (`/<inbox>/`) describe the last seven days in their meta description: the message count, the busiest thread with its reply count, and the newer of the latest pull request and release announcement, within 160 characters and with hidden addresses redacted. A quiet week keeps the all-time sentence. The page is served `public, no-cache` with an ETag over the rendered body (was `public, max-age=60` with no validator), so a revalidation is a 304 until the page changes (#1287).
+- dulwich 1.2.21 to 1.2.22 (patch release, #1283).
 - Internal refactor, no change in behaviour: checks that were repeated in several places now each live in one shared helper. These are the page count shared by the thread pager and the sitemaps, the inbox-membership 404 and the conditional-GET 304 used by the message, thread, attachment and API routes, the subsystem path-glob SQL predicates, the daily-volume sparkline query, and the broker error text in the `admin` CLI (#1282).
 
 ## [5.12.0], 2026-11-30
@@ -7013,7 +7016,7 @@ indexer line (post-rewrite from the early NNTP/mongo prototype).
 - `git clone` argv hardened against manifest-driven injection.
 - Pinned CDN assets with SRI hashes.
 
-[Unreleased]: https://github.com/sgaduuw/mimir/compare/v5.12.0...HEAD
+[Unreleased]: https://github.com/sgaduuw/mimir/compare/v5.13.0...HEAD
 [3.11.1]: https://github.com/sgaduuw/mimir/releases/tag/v3.11.1
 [3.11.0]: https://github.com/sgaduuw/mimir/releases/tag/v3.11.0
 [3.10.1]: https://github.com/sgaduuw/mimir/releases/tag/v3.10.1
