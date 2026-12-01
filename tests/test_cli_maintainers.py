@@ -140,9 +140,11 @@ def test_update_mainline_loads_subsystems_from_head_blob(
         assert state is not None
         from dulwich.repo import Repo as _Repo
 
+        from mimir.mainline import compose_rules_key
+
         with _Repo(str(repo_path)) as _repo:
             _mode, blob_sha = _repo[_repo[head_sha].tree][b"MAINTAINERS"]
-        assert state.last_commit_sha == blob_sha.decode("ascii")
+        assert state.last_commit_sha == compose_rules_key(blob_sha.decode("ascii"))
         assert state.last_commit_sha != head_sha.decode("ascii")
 
 

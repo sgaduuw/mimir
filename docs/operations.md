@@ -302,7 +302,8 @@ snapshots you no longer need. Only load snapshots from a trusted source.
 The slow global warm target `maintainer_review_counts` refreshes one primitive
 inbox/count map per supported, normalized `M:` address under
 `maintainer:review_counts_v2:<rules-version>:<address>`. Retired addresses from
-the kernel's `.mailmap` contribute to the same identity. Profile and count
+the kernel's `.mailmap`, plus the few aliases in mimir's own
+`LOCAL_MAILMAP` (`mimir/mainline.py`), contribute to the same identity. Profile and count
 cache keys carry the rules version, so a reload invalidates both.
 It uses the existing broker cache-write
 path, directory TTL of 3600 seconds, refresh window and slow-tier extension
