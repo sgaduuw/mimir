@@ -8,13 +8,13 @@ connections.
 Broker error mapping: the service-layer `RobotsRuleNotFound` /
 `RobotsValidationError` arrive over the wire as
 `Reply(ok=False, error="RobotsRuleNotFound:<msg>")` /
-`"InvalidRobotsRule:<msg>"`. `_robots_click_error` parses the
+`"InvalidRobotsRule:<msg>"`. `broker_click_error` parses the
 prefix and re-raises as `ClickException`.
 """
 
 import click
 
-from mimir.cli.admin import admin_group
+from mimir.cli.admin import admin_group, broker_click_error
 from mimir.extensions import SessionLocal
 from mimir.robots import (
     RobotsValidationError,
@@ -23,17 +23,7 @@ from mimir.robots import (
     list_rules,
 )
 
-
-def _robots_click_error(exc) -> click.ClickException:
-    """Unwrap the broker's structured Reply.error string back to the
-    operator-facing message the direct path would have raised."""
-    raw = str(exc)
-    _, _, reply_error = raw.partition(": ")
-    if reply_error.startswith("RobotsRuleNotFound:"):
-        return click.ClickException(reply_error[len("RobotsRuleNotFound:") :])
-    if reply_error.startswith("InvalidRobotsRule:"):
-        return click.ClickException(reply_error[len("InvalidRobotsRule:") :])
-    return click.ClickException(raw)
+_ROBOTS_ERRORS = ("RobotsRuleNotFound", "InvalidRobotsRule")
 
 
 def _parse_content_signal_pair(raw: str) -> tuple[str, str]:
@@ -168,7 +158,7 @@ def admin_robots_add_command(
             )
         )["rule"]
     except BrokerUnavailable as exc:
-        raise _robots_click_error(exc)
+        raise broker_click_error(exc, *_ROBOTS_ERRORS)
     click.echo(f"added rule for user_agent {rule_dict['user_agent']!r}:")
     for line in _format_rule(rule_dict):
         click.echo(f"  {line}")
@@ -243,7 +233,7 @@ def admin_robots_update_command(
             )
         )["rule"]
     except BrokerUnavailable as exc:
-        raise _robots_click_error(exc)
+        raise broker_click_error(exc, *_ROBOTS_ERRORS)
     click.echo(f"updated rule for user_agent {rule_dict['user_agent']!r}:")
     for line in _format_rule(rule_dict):
         click.echo(f"  {line}")
@@ -259,7 +249,7 @@ def admin_robots_remove_command(user_agent: str) -> None:
     try:
         get_broker_client().call(RobotsRemoveRequest(user_agent=user_agent))
     except BrokerUnavailable as exc:
-        raise _robots_click_error(exc)
+        raise broker_click_error(exc, *_ROBOTS_ERRORS)
     click.echo(f"removed rule for user_agent {user_agent!r}")
 
 
@@ -284,5 +274,5 @@ def admin_robots_reset_command(yes: bool) -> None:
     try:
         get_broker_client().call(RobotsResetRequest())
     except BrokerUnavailable as exc:
-        raise _robots_click_error(exc)
+        raise broker_click_error(exc, *_ROBOTS_ERRORS)
     click.echo("reset robots_rules to seeded defaults")

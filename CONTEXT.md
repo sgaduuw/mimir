@@ -2089,16 +2089,18 @@ afterthought:
   copy of this claim in the tree credited sitemaps.org until
   2026-08-04, which is the propagation the "grep the repo for the same
   claim in prose" rule exists to catch.
-  The maintainers urlset carries no per-profile `<lastmod>`: profiles show
-  ownership, review summaries and cached recent messages without a timestamp
-  covering every content change. Since #1250 the newest displayed message
-  supplies the profile's structured activity date, but ownership and review
-  summaries can change independently. This does not establish a complete sitemap
-  modification signal. The index retains the already-computed `global_latest`.
-  Recent messages reuse the existing feed listing and canonical link snapshots
-  without computing either on cold profile requests. Feed requests populate
-  them. The slow warmer continues warming metadata and review counts without
-  a separate per-maintainer feed fan-out.
+  The maintainers urlset dates each profile by its newest 30-day posting or
+  review (`maintainer_recent.last_activity`), the one function the page's
+  `dateModified` also uses. Before this the profile's recent messages reused
+  the maintainer feed's snapshots, which only a feed request filled, so on
+  production the section was absent and nothing on the page moved with new
+  mail; the urlset stayed undated because no timestamp covered the content.
+  The date is deliberately "newest activity", not "last change": an item ageing
+  out of the window, a co-maintainer change or an all-time count ticking does
+  not move it. That understates change rather than inventing it. The slow
+  target that computes the rows also writes the urlset from them in memory,
+  because broker cache writes are fire-and-forget and reading them back in the
+  same run can see last hour's. The index retains `global_latest`.
 
   Meta-sitemap subsystem target dates come from the complete cached global
   ranking's selected-inbox activity. The ranking stores that inbox's date,
@@ -2140,6 +2142,12 @@ afterthought:
   existing current-time `<updated>` fallback, so their body and ETag change as
   time advances. These responses have no origin `Last-Modified`; date-only
   conditions stay 200. The benefit is reduced transfer, not skipped rendering.
+  Since #1288 the archives also render cached highlights (the year's busiest
+  threads and subsystems, the listed-releases row) and a description whose
+  redaction reads the allowlist, a config knob. The body digest covers all of
+  them by construction. The year row's key carries the rules version and the
+  display caps, so a MAINTAINERS reload or a cap change reads cold rather than
+  rendering the old row under a new validator for up to its 30-day TTL.
 - **301, not 302**, on Message-ID lookup redirects (`/m/<id>` and
   `/<inbox>/m/<id>`). Cache-Control headers are also set on the
   redirect responses.
@@ -2988,9 +2996,10 @@ image. `allowlist_tag()` in `_validators.py` puts it into
 `render_state_tag` (message and thread pages and their `.md` forms), the
 `/merge-window` ETag (its author lines name a nameless allowlisted sender
 by address) and the thread view's body fragment (#900). The MAINTAINERS
-half of the allowlist moves with `rules_version`.
+half of the allowlist moves with `rules_version`. The subsystem dashboard
+(#1286) covers it through its body digest.
 `tests/test_routes/test_allowlist_etag.py` removes a token on each of the
-five surfaces and asserts a 200 whose body no longer shows the address.
+six surfaces and asserts a 200 whose body no longer shows the address.
 Known exceptions: time-relative output (the activity chip ages within the TTL;
 no validator can carry `now()`), and the related-patches and
 related-discussions lists, which are cached by id and are not validator
@@ -3049,6 +3058,49 @@ own slice (`limit=max(cap, OUTLINE_ROWS)`) and costs no statement; pages 2 and
 up read them in one more statement, on the 200 and on the 304. The HTMX slice and the Markdown page render no outline, so
 they read and digest nothing for it. Rows past the cap are in neither the
 outline nor the digest.
+
+
+**The maintainer profile digests its body instead.** Its sections all come
+from caches (profile, review counts, subsystem targets, the 30-day rows, the
+pull requests) plus the allowlist, the render cap, the demoted inboxes and the
+site base, and it has no expensive render to skip: a request is cache reads
+and a template. So `add_etag()` over the rendered bytes makes every input,
+present and future, a validator input by construction, and the "keyed by the
+ETag content" rule holds trivially because the content IS the body. A 304
+saves bandwidth, not work. Use this shape only where the render is that cheap.
+
+`/inboxes/`, `/subsystems/` and `/maintainers/` (with their letter and
+search pages) took the same shape in #1289, when their meta descriptions
+started naming this week's busiest entries. Their rows are a memoised
+cache read and the render is one list, so the digest is the cheap and
+complete choice. `/inboxes/` renders relative ages ("3 hours ago"), so its
+ETag also moves as those tick over, which is the page changing, not noise.
+
+**The inbox landing page (`/<inbox>/`) takes the same shape (#1287).** Every
+section is a cache read (active threads, pull requests, releases, history,
+stats, sparkline, active subsystems) except the newest-messages listing, an
+index walk of ten rows, so a 304 skips no render worth keeping. Its weekly
+meta description is built from the same values the body renders, so it needs
+no input of its own. Its header's "Latest 2h ago" is relative time, so the tag
+also moves as that text ticks over; that is the body changing, not churn.
+
+The per-inbox subsystem dashboard (#1286) uses the same shape for a different
+reason. Its six sections each come from a cache keyed by inbox and subsystem
+(`get_or_compute`, most with a one-hour TTL), its lifecycle badges from the
+five-minute per-article cache, and only the Subsystem row and its maintainers
+and paths are read live. An input-based validator would have to read every one
+of those caches to know their state, which is the whole request, so a 304 could
+not skip the work anyway; before #1286 every revisit was a full 200, so the
+digest costs nothing it did not already. It also settles the cache-keying rule
+without rekeying six caches: when a section row expires and the recomputed
+section differs, the body and the tag move together, and while the rows hold, a
+304 is truthful. `test_a_cached_section_never_changes_under_an_unchanged_etag`
+primes with a normal request, adds a patch, checks the held body keeps its tag,
+then expires (not deletes) the cache rows and requires the new patch and a new
+tag. The page's `dateModified` and description count read the cached seven-day
+activity row the inbox sitemap dates the page by
+(`subsystem_activity_in_inbox`, same first case-insensitive match the sitemap's
+dedup keeps), so the structured date and `<lastmod>` are one value.
 
 ## Version source of truth
 

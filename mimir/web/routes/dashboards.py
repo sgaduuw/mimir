@@ -9,7 +9,7 @@ imports it from here.
 from datetime import UTC, datetime, timedelta
 from urllib.parse import unquote
 
-from flask import abort, redirect, render_template, request, url_for
+from flask import Response, abort, redirect, render_template, request, url_for
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
@@ -39,13 +39,26 @@ from mimir.maintainer_directory import (
 from mimir.merge_window import merge_window
 from mimir.models import Inbox, Subsystem
 from mimir.release_history import front_releases, release_history_path
-from mimir.seo import _json_ld_inbox, _json_ld_inboxes, _json_ld_index
+from mimir.seo import (
+    _json_ld_inbox,
+    _json_ld_inboxes,
+    _json_ld_index,
+    _json_ld_subsystem,
+)
+from mimir.seo.descriptions import (
+    DESCRIPTION_MAX,
+    _clip,
+    description_subject,
+    plural,
+    with_names,
+)
 from mimir.subsystems import (
     is_addressable_subsystem_name,
     subsystem_index_path,
     subsystem_path,
 )
 from mimir.subsystems_dashboard import (
+    NEEDS_ATTENTION_LIMIT,
     active_reviewers_in_subsystem,
     active_threads_in_subsystem,
     daily_volume_in_subsystem,
@@ -54,6 +67,7 @@ from mimir.subsystems_dashboard import (
     needs_attention_patches_in_subsystem,
     quiet_patches_in_subsystem,
     recent_postings_in_subsystem,
+    subsystem_activity_in_inbox,
 )
 from mimir.subsystems_dashboard.recent import (
     RECENT_POSTINGS_LIMIT,
@@ -61,7 +75,15 @@ from mimir.subsystems_dashboard.recent import (
 )
 from mimir.threading import active_threads
 from mimir.web._blueprint import bp_web
-from mimir.web.filters import _relative_time
+from mimir.web.filters import (
+    _clean_subject_filter,
+    _listing_name_filter,
+    _pull_label,
+    _redact_trailer_address,
+    _relative_time,
+    _release_label,
+    _subsystem_label_filter,
+)
 from mimir.web.routes.search import SEARCH_QUERY_MAX_LEN, SEARCH_QUERY_MIN_LEN
 from mimir.web.urls import (
     _get_inbox_or_404,
@@ -126,6 +148,27 @@ def _inbox_summaries(session: Session) -> list[dict]:
     return summaries
 
 
+def _body_digest_response(body: str) -> Response:
+    """A 304 when the client holds this body's digest, else the body with it.
+
+    The inbox landing page and the subsystem dashboard validate a digest of
+    the rendered bytes (CONTEXT.md "What the page ETags version"), the same
+    `add_etag` + `make_conditional` pair every other body-digest page uses.
+    """
+    response = Response(body)
+    response.add_etag()
+    return response.make_conditional(request)
+
+
+def _busiest(inbox_summaries: list[dict]) -> list[dict]:
+    """The busiest inboxes over the last 30 days, busiest first: the front
+    page's cards and the order `/inboxes/` names them in its description."""
+    return sorted(
+        (s for s in inbox_summaries if s["messages_30d"]),
+        key=lambda s: (-s["messages_30d"], s["name"]),
+    )[:FRONT_PAGE_BUSIEST]
+
+
 @bp_web.route("/")
 def index():
     """Front page: header figures, the busiest inboxes this month, and the
@@ -179,10 +222,7 @@ def index():
             )
             if is_addressable_maintainer_address(row["address"])
         ]
-    busiest = sorted(
-        (s for s in inbox_summaries if s["messages_30d"]),
-        key=lambda s: (-s["messages_30d"], s["name"]),
-    )[:FRONT_PAGE_BUSIEST]
+    busiest = _busiest(inbox_summaries)
     base = _site_base()
     return render_template(
         "index.html",
@@ -211,13 +251,27 @@ def inboxes_page():
     with SessionLocal() as session:
         inbox_summaries = _inbox_summaries(session)
     base = _site_base()
-    return render_template(
-        "inboxes.html",
-        inbox_summaries=inbox_summaries,
-        current_inbox=None,
-        canonical_url=base + "/inboxes/",
-        page_json_ld=_json_ld_inboxes(base, [s["name"] for s in inbox_summaries]),
+    description = with_names(
+        f"{len(inbox_summaries):,} Linux kernel mailing list archives, "
+        "searchable and browsable by date.",
+        "Busiest in the last 30 days:",
+        [s["name"] for s in _busiest(inbox_summaries)],
     )
+    response = Response(
+        render_template(
+            "inboxes.html",
+            inbox_summaries=inbox_summaries,
+            description=description,
+            current_inbox=None,
+            canonical_url=base + "/inboxes/",
+            page_json_ld=_json_ld_inboxes(base, [s["name"] for s in inbox_summaries]),
+        )
+    )
+    # Body digest, as on maintainer profiles (#1289): the description, the
+    # per-inbox counts and relative ages, the pinned set and the base
+    # template's env knobs all reach the validator by construction.
+    response.add_etag()
+    return response.make_conditional(request)
 
 
 @bp_web.route("/<inbox_name>")
@@ -283,7 +337,7 @@ def inbox_dashboard(inbox_name: str):
     year_decades: list[tuple[int, list[int]]] = []
     if stats and stats.first_date and stats.last_date:
         year_decades = _year_decade_groups(stats.first_date.year, stats.last_date.year)
-    return render_template(
+    body = render_template(
         "inbox.html",
         inbox_name=inbox.name,
         current_inbox=inbox.name,
@@ -304,6 +358,66 @@ def inbox_dashboard(inbox_name: str):
         canonical_url=base + inbox_path(inbox.name),
         page_json_ld=page_json_ld,
         lifecycle_status_by_id=lifecycle_status_by_id,
+        week_description=_week_description(inbox.name, spark, active, pulls, stable),
+    )
+    # A digest of the rendered body: every section is a cache read or a
+    # cheap uncached listing, so a 304 has no render worth skipping, and
+    # digesting the bytes makes every input (data, allowlist, render cap,
+    # site base, base-template globals) a validator input by construction.
+    # Same shape and reasoning as the maintainer profile (#1285).
+    return _body_digest_response(body)
+
+
+def _week_description(inbox_name: str, spark, active, pulls, stable) -> str | None:
+    """What happened on the list in the last seven days, within
+    `DESCRIPTION_MAX`, from data the page already renders: the
+    sparkline's last seven days, the top active thread, and the newer of
+    the latest pull request and release announcement. None for a quiet
+    week, so the template keeps its all-time sentence.
+
+    Subjects go through the same display filters as the page, plus the
+    address redaction the From line gets, since a description is quoted
+    in search results out of the page's context.
+    """
+    week = sum(count for _, count in (spark.days[-7:] if spark else []))
+    if not week:
+        return None
+    head = f"{inbox_name} archive, last 7 days: {plural(week, 'message')}."
+    # (lead, subject, tail): only the subject is shortened to fit.
+    parts: list[tuple[str, str, str]] = []
+    if active:
+        top = active[0]
+        replies = top.reply_count
+        parts.append(
+            (
+                " Busiest thread: ",
+                _clean_subject_filter(top.subject) or "(no subject)",
+                f" ({plural(replies, 'reply', 'replies')}).",
+            )
+        )
+    candidates = [(a, "pull", _pull_label) for a in pulls[:1]] + [
+        (a, "release", _release_label) for a in stable[:1]
+    ]
+    dated = [c for c in candidates if c[0].date]
+    if dated:
+        article, kind, label = max(dated, key=lambda c: aware_utc(c[0].date))
+        parts.append(
+            (f" Latest {kind}: ", label(_clean_subject_filter(article.subject)), ".")
+        )
+    parts = [
+        (lead, description_subject(subj, _redact_trailer_address), tail)
+        for lead, subj, tail in parts
+    ]
+    room = DESCRIPTION_MAX - len(head) - sum(len(p[0]) + len(p[2]) for p in parts)
+    # Share the room evenly, shortest subject first, so its slack goes to
+    # the longer one.
+    fitted = [subj for _, subj, _ in parts]
+    order = sorted(range(len(parts)), key=lambda i: len(fitted[i]))
+    for n, i in enumerate(order):
+        fitted[i] = _clip(fitted[i], room // (len(order) - n))
+        room -= len(fitted[i])
+    return head + "".join(
+        lead + subj + tail for (lead, _, tail), subj in zip(parts, fitted, strict=True)
     )
 
 
@@ -365,6 +479,49 @@ def subsystem_index(inbox_name: str):
             total_subsystems=total_subsystems,
             canonical_url=base + subsystem_index_path(inbox.name),
         )
+
+
+# Reviewers the subsystem description names; the page lists up to ten.
+DESCRIPTION_REVIEWERS = 3
+
+
+def _subsystem_description(
+    label: str, inbox_name: str, activity, needs_attention, reviewers
+) -> str:
+    """Summarise the page's own figures, so each dashboard's snippet differs
+    and moves with its data. A clause whose source is cold or empty is left
+    out rather than claimed as zero. Reviewer names go through the page's
+    `listing_name` redaction and a nameless reviewer is skipped, so no
+    address reaches the head that the body would hide."""
+    clauses = []
+    if activity is not None:
+        clauses.append(
+            plural(activity.message_count, "patch", "patches") + " this week"
+        )
+    if needs_attention:
+        # The queue reads at most NEEDS_ATTENTION_LIMIT rows, so a full one
+        # is a lower bound, not the number waiting.
+        waiting = (
+            f"{NEEDS_ATTENTION_LIMIT}+ reviewed patches"
+            if len(needs_attention) >= NEEDS_ATTENTION_LIMIT
+            else plural(len(needs_attention), "reviewed patch", "reviewed patches")
+        )
+        clauses.append(f"{waiting} awaiting pickup")
+    lead = f"{label} on {inbox_name}"
+    if clauses:
+        description = f"{lead}: {', '.join(clauses)}."
+    else:
+        description = (
+            f"{lead}: Linux kernel subsystem dashboard with recent patches, "
+            "review queues and maintainers."
+        )
+    names = [
+        name
+        for name in (_listing_name_filter(r.name) for r in reviewers)
+        if name != "unknown sender"
+    ][:DESCRIPTION_REVIEWERS]
+    # The shared budget rule: whole names only, the head clipped if nothing fits.
+    return with_names(description, "Most active reviewers:", names)
 
 
 @bp_web.route("/<inbox_name>/subsystem/<path:name>/", strict_slashes=False)
@@ -451,7 +608,7 @@ def subsystem_dashboard(inbox_name: str, name: str):
             session,
             inbox,
             subsystem,
-            limit=10,
+            limit=NEEDS_ATTENTION_LIMIT,
         )
         quiet = quiet_patches_in_subsystem(
             session,
@@ -470,7 +627,13 @@ def subsystem_dashboard(inbox_name: str, name: str):
         lifecycle_status_by_id = lifecycle_status_for_articles(
             session, subsystem_ids, inbox.id
         )
-    return render_template(
+        activity = subsystem_activity_in_inbox(session, inbox, subsystem.name)
+    label = _subsystem_label_filter(subsystem.name)
+    description = _subsystem_description(
+        label, inbox.name, activity, needs_attention, reviewers
+    )
+    canonical_url = _site_base() + subsystem_path(inbox.name, name_lower)
+    body = render_template(
         "subsystem.html",
         inbox_name=inbox.name,
         current_inbox=inbox.name,
@@ -485,7 +648,7 @@ def subsystem_dashboard(inbox_name: str, name: str):
         # advertising these URLs in the per-inbox sitemap; a sitemap
         # <loc> whose page names a different canonical is exactly the
         # duplicate-URL signal `subsystem_path` exists to prevent.
-        canonical_url=_site_base() + subsystem_path(inbox.name, name_lower),
+        canonical_url=canonical_url,
         subsystem=subsystem,
         recent=recent,
         recent_limit=RECENT_POSTINGS_LIMIT,
@@ -497,4 +660,19 @@ def subsystem_dashboard(inbox_name: str, name: str):
         quiet=quiet,
         quiet_days=settings.subsystem_quiet_days,
         lifecycle_status_by_id=lifecycle_status_by_id,
+        subsystem_description=description,
+        page_json_ld=_json_ld_subsystem(
+            canonical_url,
+            f"{label} on {inbox.name}",
+            description,
+            activity.last_activity if activity is not None else None,
+        ),
     )
+    # Body digest, as on maintainer profiles (CONTEXT.md "What the page ETags
+    # version"): every section is a cache read or a small live read, so the
+    # rendered bytes are the cheapest complete list of inputs. Data, the
+    # allowlist, render caps and the site base all reach the tag through the
+    # body, and a section cache whose row expires changes the body and the
+    # tag together, which is the "keyed by the ETag content" rule by
+    # construction. A 304 saves the transfer, not the reads.
+    return _body_digest_response(body)

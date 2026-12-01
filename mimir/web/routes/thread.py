@@ -27,7 +27,6 @@ import logging
 from collections import Counter, defaultdict
 
 from flask import (
-    Response,
     abort,
     make_response,
     redirect,
@@ -60,6 +59,7 @@ from mimir.threading import (
     find_thread_root,
     get_thread,
     outline_depths,
+    page_count,
     thread_aggregates,
     thread_by_root_id,
     thread_is_materialised,
@@ -84,9 +84,11 @@ from mimir.web.routes._validators import (
 from mimir.web.urls import (
     MD_SUFFIX,
     _abort_404_if_url_date_mismatches,
+    _abort_404_unless_linked,
     _get_inbox_or_404,
     _markdown_response,
     _msg_url,
+    _not_modified,
     _site_base,
     markdown_path,
     thread_page_url,
@@ -327,14 +329,7 @@ def thread_view(
         article = session.get(Article, article_id)
         if article is None:
             abort(404)
-        linked = session.execute(
-            select(ArticleList.article_id).where(
-                ArticleList.article_id == article_id,
-                ArticleList.inbox_id == inbox.id,
-            )
-        ).scalar_one_or_none()
-        if linked is None:
-            abort(404)
+        _abort_404_unless_linked(session, inbox, article_id)
         _abort_404_if_url_date_mismatches(article, year, month)
 
         # `/t/1` collapses to the bare `/t`, but ONLY once the inbox, the
@@ -550,7 +545,7 @@ def thread_view(
         # A page past the end 404s rather than rendering an empty
         # conversation, for the same reason the month sitemap does: an
         # empty 200 is a URL a crawler keeps re-fetching.
-        total_pages = max(1, -(-total_count // cap))
+        total_pages = page_count(total_count, cap)
         if page > total_pages:
             abort(404)
 
@@ -701,10 +696,8 @@ def thread_view(
         ).hexdigest()
         etag_input = f"{content_input}|{page}|{representation}|{parents_tag}|{outline_tag}|{revisions_tag}"
         etag = hashlib.blake2s(etag_input.encode(), digest_size=8).hexdigest()
-        if request.if_none_match.contains_weak(etag):
-            response = Response(status=304)
-            response.set_etag(etag)
-            return response
+        if (cached := _not_modified(etag)) is not None:
+            return cached
         # A 200 from here on: now the whole thread's rows (#989), for the
         # kinds the full page and the HTMX slice render. The Markdown page
         # renders neither.

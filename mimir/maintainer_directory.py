@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from urllib.parse import quote
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from mimir import cache
 from mimir.mailmap import canonical_address, identity_addresses, rules_version
@@ -234,6 +234,55 @@ def maintainer_profile(
         MAINTAINER_DIRECTORY_CACHE_TTL_SEC,
         compute,
         force=force,
+    )
+
+
+# Cap on co-maintainer links per profile. Broad sections (THE REST, big
+# driver trees) share a subsystem with dozens of addresses.
+CO_MAINTAINER_LIMIT = 24
+
+
+def co_maintainers(session: Session, address: str) -> list[tuple[str, str, int]]:
+    """Other current `M:` addresses sharing a section with `address`, as
+    `(address_lowercased, name, shared_sections)`, most shared first.
+
+    Only addressable addresses are returned, so every row can be a link
+    built by `maintainer_path`. Cached with the profile's rules version.
+    """
+
+    def compute() -> list[tuple[str, str, int]]:
+        own = aliased(SubsystemMaintainer)
+        other = aliased(SubsystemMaintainer)
+        other_addr = func.lower(other.address)
+        rows = session.execute(
+            select(
+                other_addr.label("address"),
+                func.coalesce(func.min(func.nullif(other.name, "")), "").label("name"),
+                func.count(func.distinct(other.subsystem_id)).label("shared"),
+            )
+            .select_from(own)
+            .join(other, other.subsystem_id == own.subsystem_id)
+            .where(
+                func.lower(own.address) == address,
+                own.role == "M",
+                other.role == "M",
+                other.address != "",
+                other_addr != address,
+            )
+            .group_by(other_addr)
+            .order_by(func.count(func.distinct(other.subsystem_id)).desc(), other_addr)
+        ).all()
+        return [
+            (row.address, row.name, row.shared)
+            for row in rows
+            if is_addressable_maintainer_address(row.address)
+        ][:CO_MAINTAINER_LIMIT]
+
+    return cache.get_or_compute(
+        session,
+        f"maintainer:co_maintainers:{address}:{rules_version(session)}",
+        MAINTAINER_DIRECTORY_CACHE_TTL_SEC,
+        compute,
     )
 
 

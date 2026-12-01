@@ -388,8 +388,8 @@ def test_profile_header_cards_and_alphabetical_cold_review_chips(client, session
             )
         assert chip.attrib["href"] == expected
         assert client.get(chip.attrib["href"]).status_code == 200
-    assert response.headers["Cache-Control"] == "public, max-age=600"
-    assert "ETag" not in response.headers
+    assert response.headers["Cache-Control"] == "public, no-cache"
+    assert response.headers["ETag"]
     assert panel.findall(".//*[@style]") == []
 
 

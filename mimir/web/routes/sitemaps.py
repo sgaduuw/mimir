@@ -82,9 +82,9 @@ def meta_sitemap() -> Response:
 @bp_web.route("/sitemap-maintainers.xml")
 def maintainers_sitemap() -> Response:
     """Urlset listing every maintainer's profile page
-    (`/maintainers/<address>`). No per-url `<lastmod>` (slice-1
-    decision, see `maintainers_sitemap_xml`'s docstring), so this
-    response has a byte-based ETag but no `Last-Modified` header."""
+    (`/maintainers/<address>`). Each `<url>` carries the profile's
+    newest 30-day activity as `<lastmod>` (see `maintainers_sitemap_xml`);
+    the response itself has a byte-based ETag and no `Last-Modified`."""
     with SessionLocal() as session:
         payload = maintainers_sitemap_xml(session, _site_base())
     return _sitemap_response(payload)

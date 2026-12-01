@@ -311,6 +311,65 @@ def cached_inbox_volumes(inboxes: Sequence[Inbox]) -> dict[str, DailyVolume]:
     return {name: cached[key] for name, key in keys.items() if key in cached}
 
 
+def _daily_series(
+    session: Session,
+    inbox: Inbox,
+    days: int,
+    predicate: str | None = "",
+    params: dict | None = None,
+) -> DailyVolume:
+    """Zero-filled daily message counts in `inbox` for the last `days` days.
+
+    `predicate` is ANDed into the WHERE clause against `a` (the article),
+    with its bind `params`; `""` adds nothing, and `None` means the caller's
+    filter can match nothing, so the series is all zeros without a query
+    (with `max_count` 1, which the subsystem sparkline has always had there).
+    Shared by the inbox and the per-subsystem sparklines so the window, the
+    UTC bucketing and the zero-fill are one rule. Caching stays with callers.
+    """
+    # UTC date to match `Article.date`, which stores the public-inbox
+    # commit time in UTC. `date.today()` would use the local date and
+    # the window would slide by the server's UTC offset, slipping
+    # edge messages in/out around UTC midnight.
+    today = datetime.now(UTC).date()
+    start = today - timedelta(days=days - 1)
+    if predicate is None:
+        return DailyVolume(
+            days=[(start + timedelta(days=i), 0) for i in range(days)],
+            max_count=1,
+        )
+    # A large inbox walks the 30-day date range, not every membership
+    # row (lkml: 1.6 s inbox-first, about 0.1 s date-first, #1218;
+    # with a subsystem filter, linux-mm at 611k articles took 0.40 s
+    # inbox-first versus 0.05 s date-first, measured 2026-11-16).
+    source = articles_in_inbox_from(
+        date_first=not _inbox_first(
+            inbox, below_articles=RECENT_INBOX_FIRST_BELOW_ARTICLES
+        )
+    )
+    extra = f"\n              AND {predicate}" if predicate else ""
+    rows = session.execute(
+        text(
+            f"""
+            SELECT date(a.date) AS day, COUNT(*) AS n
+            FROM {source} ON al.article_id = a.id
+            WHERE al.inbox_id = :inbox_id AND a.date >= :start{extra}
+            GROUP BY day
+            """
+        ),
+        {"inbox_id": inbox.id, "start": start.isoformat(), **(params or {})},
+    ).all()
+    counts = {date.fromisoformat(r.day): r.n for r in rows if r.day}
+    series = [
+        (start + timedelta(days=i), counts.get(start + timedelta(days=i), 0))
+        for i in range(days)
+    ]
+    return DailyVolume(
+        days=series,
+        max_count=max((c for _, c in series), default=1),
+    )
+
+
 def daily_volume(
     session: Session, inbox: Inbox, days: int = 30, force: bool = False
 ) -> DailyVolume:
@@ -318,39 +377,7 @@ def daily_volume(
     zero-filled. Cached per (inbox, days) key for 1 hour."""
 
     def compute() -> DailyVolume:
-        # UTC date to match `Article.date`, which stores the public-inbox
-        # commit time in UTC. `date.today()` would use the local date and
-        # the window would slide by the server's UTC offset, slipping
-        # edge messages in/out around UTC midnight.
-        today = datetime.now(UTC).date()
-        start = today - timedelta(days=days - 1)
-        # A large inbox walks the 30-day date range, not every membership
-        # row (lkml: 1.6 s inbox-first, about 0.1 s date-first, #1218).
-        source = articles_in_inbox_from(
-            date_first=not _inbox_first(
-                inbox, below_articles=RECENT_INBOX_FIRST_BELOW_ARTICLES
-            )
-        )
-        rows = session.execute(
-            text(
-                f"""
-                SELECT date(a.date) AS day, COUNT(*) AS n
-                FROM {source} ON al.article_id = a.id
-                WHERE al.inbox_id = :inbox_id AND a.date >= :start
-                GROUP BY day
-                """
-            ),
-            {"inbox_id": inbox.id, "start": start.isoformat()},
-        ).all()
-        counts = {date.fromisoformat(r.day): r.n for r in rows if r.day}
-        series = [
-            (start + timedelta(days=i), counts.get(start + timedelta(days=i), 0))
-            for i in range(days)
-        ]
-        return DailyVolume(
-            days=series,
-            max_count=max((c for _, c in series), default=1),
-        )
+        return _daily_series(session, inbox, days)
 
     return cache.get_or_compute(
         session,

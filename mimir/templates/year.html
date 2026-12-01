@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ inbox_name }} archive, {{ year }} | {{ site_name }}{% endblock %}
-{% block meta_description %}Monthly archives of the {{ inbox_name }} mailing list for {{ year }}.{% endblock %}
+{% block meta_description %}{{ year_description }}{% endblock %}
 {% block content %}
 {% set month_names = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -45,5 +45,38 @@
     {% endif %}
   {% endfor %}
 </ul>
+{% endif %}
+
+{% if top_threads %}
+<section class="year-highlights">
+<h2>Busiest threads</h2>
+<ol class="year-list">
+  {% for url, subject, n in top_threads %}
+  <li><a href="{{ url }}">{{ subject|clean_subject or '(no subject)' }}</a> <span class="count">{{ n|format_count }}</span> message{{ '' if n == 1 else 's' }} in {{ year }}</li>
+  {% endfor %}
+</ol>
+</section>
+{% endif %}
+
+{% if top_subsystems %}
+<section class="year-highlights">
+<h2>Busiest subsystems</h2>
+<ol class="year-list">
+  {% for url, name, n in top_subsystems %}
+  <li>{% if url %}<a href="{{ url }}">{{ name|subsystem_label }}</a>{% else %}{{ name|subsystem_label }}{% endif %} <span class="count">{{ n|format_count }}</span> patch{{ '' if n == 1 else 'es' }}</li>
+  {% endfor %}
+</ol>
+</section>
+{% endif %}
+
+{% if releases %}
+<section class="year-highlights">
+<h2>Linux releases in {{ year }}</h2>
+<ul class="year-list">
+  {% for url, tag, tagged in releases %}
+  <li><a href="{{ url }}">{{ tag }}</a>, tagged <time datetime="{{ tagged }}">{{ tagged }}</time></li>
+  {% endfor %}
+</ul>
+</section>
 {% endif %}
 {% endblock %}

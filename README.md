@@ -16,7 +16,8 @@ message bodies and attachments from the mirrors when you open them.
 
 ## What you can do
 
-- **Read conversations.** Browse daily and monthly archives, filter patches, pull
+- **Read conversations.** Browse daily and monthly archives, and yearly ones
+  with the year's busiest threads, subsystems and releases. Filter patches, pull
   requests or threads with no replies in the selected window, search subjects
   and authors, or open a pasted Message-ID or lore.kernel.org link. Read a
   whole thread with quoted replies folded away.
@@ -30,8 +31,11 @@ message bodies and attachments from the mirrors when you open them.
   plus a history of past releases with their merge windows, pull requests
   and archived discussions. The front page also ranks current maintainers by
   messages authored in the past seven days, with review-trailer counts and
-  links to their profiles. Browse every current subsystem and maintainer through
-  the searchable directories at `/subsystems/` and `/maintainers/`, including quiet entries, and every inbox at `/inboxes/`.
+  links to their profiles, which show each maintainer's last 30 days of
+  postings and reviews, their pull requests to Linus and their
+  co-maintainers. Browse every current subsystem and maintainer through the
+  searchable directories at `/subsystems/` and `/maintainers/`, including
+  quiet entries, and every inbox at `/inboxes/`.
 - **Archive several lists.** Cross-posted messages share an index entry,
   while each list keeps its own thread view. Updates are incremental.
 - **Make the archive discoverable.** Atom feeds, sitemaps, stable message

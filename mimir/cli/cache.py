@@ -14,6 +14,7 @@ from datetime import UTC, date, datetime, timedelta
 
 import click
 
+from mimir.archive_year import year_highlights
 from mimir.config import settings
 from mimir.dashboard import (
     FEED_ENTRY_LIMIT,
@@ -22,6 +23,7 @@ from mimir.dashboard import (
     daily_volume,
     latest_pull_requests,
     latest_stable_releases,
+    monthly_volume,
     recent_message_total,
     this_day_in_history,
 )
@@ -32,8 +34,10 @@ from mimir.listings import listing_for_day as threads_for_day
 from mimir.listings import listing_for_month, listing_since, warm_listing
 from mimir.maintainer_activity import maintainer_activity_rows
 from mimir.maintainer_directory import warm_maintainer_review_counts
+from mimir.maintainer_recent import warm_maintainer_recent
 from mimir.models import Inbox, Subsystem
 from mimir.subsystems_dashboard import (
+    NEEDS_ATTENTION_LIMIT,
     REVIEWS_PER_PAGE_LIMIT,
     active_reviewers_in_subsystem,
     active_threads_in_subsystem,
@@ -52,7 +56,6 @@ from mimir.subsystems_dashboard.recent import (
 from mimir.threading import THREADS_SINCE_MAX_DAYS, active_threads
 from mimir.web import (
     inbox_sitemap_xml,
-    maintainers_sitemap_xml,
     meta_sitemap_xml,
     sitemap_index_xml,
     warm_latest_archive_sitemaps,
@@ -167,6 +170,18 @@ def _build_slow_inbox_targets(
         (
             f"{inbox.name} this_day_in_history",
             lambda s, ib=inbox: this_day_in_history(s, ib, years_ago=5, limit=3),
+        ),
+        # The open year's archive page. Both rows expire hourly, and a
+        # cold highlights row costs seconds on lkml (archive_year's
+        # docstring), so without this the first visitor after each expiry
+        # pays for it on the request, as many times as requests overlap.
+        # Closed years are cached for a month and left to the request.
+        (
+            f"{inbox.name} year archive (current year)",
+            lambda s, ib=inbox, day=today: (
+                monthly_volume(s, ib, day.year),
+                year_highlights(s, ib, day.year, today=day),
+            ),
         ),
         # Per-inbox subsystem discoverability widget. One
         # warm target per inbox: the cache key is limit-less
@@ -295,8 +310,8 @@ def _build_slow_global_targets(
     sitemap_base: str = "",
 ) -> list[tuple[str, object]]:
     """Slow tier global warm targets: `sitemap:meta`,
-    `sitemap:maintainers`, `most_active_subsystems_global (7d)` and
-    per-maintainer review counts.
+    `most_active_subsystems_global (7d)`, per-maintainer review counts and
+    the per-maintainer 30-day rows (which also write `sitemap:maintainers`).
 
     The aggregator reads per-inbox cache rows, so it MUST run after
     the per-inbox slow tier has populated those rows (the broker
@@ -326,10 +341,6 @@ def _build_slow_global_targets(
         targets.extend(
             [
                 ("sitemap:meta", lambda s, b=sitemap_base: meta_sitemap_xml(s, b)),
-                (
-                    "sitemap:maintainers",
-                    lambda s, b=sitemap_base: maintainers_sitemap_xml(s, b),
-                ),
             ]
         )
     targets.append(
@@ -340,6 +351,14 @@ def _build_slow_global_targets(
     )
     targets.append(("most_active_maintainers (7d)", maintainer_activity_rows))
     targets.append(("maintainer_review_counts", warm_maintainer_review_counts))
+    # Also rebuilds `sitemap:maintainers` when there is a base: its lastmods
+    # come from these rows, and a broker write may not be readable yet.
+    targets.append(
+        (
+            "maintainer_recent (30d)",
+            lambda s, b=sitemap_base: warm_maintainer_recent(s, sitemap_base=b),
+        )
+    )
     # Last, so nothing else waits behind it and an overrun costs only the
     # fill. It reads the ID lists the per-release targets above write.
     targets.append(
@@ -400,7 +419,9 @@ def _per_subsystem_warm_call(
     # Triage queues (#209). Same arg shape as the route call site so
     # the cache key matches; keeping them here preserves what the slow
     # tier warmed pre-Option-A.
-    needs_attention_patches_in_subsystem(session, inbox, sub, limit=10)
+    needs_attention_patches_in_subsystem(
+        session, inbox, sub, limit=NEEDS_ATTENTION_LIMIT
+    )
     warmed.append(f"{inbox.name}/{sub.name} needs_attention_patches_in_subsystem")
     quiet_patches_in_subsystem(session, inbox, sub, limit=10)
     warmed.append(f"{inbox.name}/{sub.name} quiet_patches_in_subsystem")

@@ -153,7 +153,7 @@ def test_filtered_month_keeps_edge_ttl_and_has_no_htmx_variant(client):
     [
         ("/unknown-inbox/2025/12/", 404),
         ("/alpha/2025/13/", 404),
-        ("/alpha/2025/", 200),
+        ("/alpha/2026/", 200),
         ("/alpha/today", 200),
         ("/healthz", 200),
     ],

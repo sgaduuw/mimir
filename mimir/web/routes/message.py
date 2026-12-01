@@ -10,7 +10,7 @@ chrome.
 import hashlib
 import logging
 
-from flask import Response, abort, make_response, redirect, render_template, request
+from flask import abort, make_response, redirect, render_template, request
 from sqlalchemy import select
 
 import mimir
@@ -52,6 +52,7 @@ from mimir.web.urls import (
     _markdown_response,
     _msg_path,
     _msg_url,
+    _not_modified,
     _site_base,
     markdown_path,
     thread_page_url,
@@ -296,10 +297,8 @@ def message(
         representation = "md" if markdown else "hx" if hx_request else "full"
         etag_input = f"{content_input}|{representation}"
         etag = hashlib.blake2s(etag_input.encode(), digest_size=8).hexdigest()
-        if request.if_none_match.contains_weak(etag):
-            response = Response(status=304)
-            response.set_etag(etag)
-            return response
+        if (cached := _not_modified(etag)) is not None:
+            return cached
 
         try:
             parsed = read_message(session, inbox, article.message_id)

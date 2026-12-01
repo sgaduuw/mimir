@@ -649,7 +649,7 @@ def test_sitemap_index_is_fast_tier_other_sitemap_globals_slow(seeded_db):
 
     slow = [label for label, _fn in _build_slow_global_targets(sitemap_base=base)]
     assert "sitemap:index" not in slow, slow
-    for key in ("sitemap:meta", "sitemap:maintainers"):
+    for key in ("sitemap:meta", "maintainer_recent (30d)"):
         assert key in slow, (key, slow)
     assert any("most_active_subsystems" in label for label in slow), slow
 
@@ -1176,3 +1176,29 @@ def test_the_slow_tier_fills_release_subsystems_last(monkeypatch):
     assert names[:2] == ["release_history:v9.2", "release_history:v9.1"]
     assert names[-2] == "release_history:subsystems"
     assert len(names) > 3
+
+
+def test_slow_inbox_targets_warm_the_open_years_archive(seeded_db, monkeypatch):
+    """The open year's highlights expire hourly and cost seconds on a big
+    list, so the slow tier fills them; a request after the warm must read
+    the row rather than compute it."""
+    import datetime
+
+    from mimir import archive_year
+    from mimir.cli.cache import _build_slow_inbox_targets
+    from mimir.extensions import SessionLocal
+
+    today = datetime.date(2024, 3, 1)
+    with SessionLocal() as s:
+        alpha = s.execute(select(Inbox).where(Inbox.name == "alpha")).scalar_one()
+        targets = dict(
+            _build_slow_inbox_targets(alpha, today, today - datetime.timedelta(days=1))
+        )
+        targets["alpha year archive (current year)"](s)
+
+        def cold(*_args):
+            raise AssertionError("year highlights recomputed after the warm")
+
+        monkeypatch.setattr(archive_year, "_busiest_threads", cold)
+        monkeypatch.setattr(archive_year, "_busiest_subsystems", cold)
+        archive_year.year_highlights(s, alpha, today.year, today=today)

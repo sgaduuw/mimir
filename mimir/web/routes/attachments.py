@@ -13,16 +13,19 @@ from flask import Response, abort, render_template
 from pygments import highlight
 from pygments.formatters import HtmlFormatter
 from pygments.lexers.special import TextLexer
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from mimir.extensions import SessionLocal
-from mimir.models import Article, ArticleList, Inbox
+from mimir.models import Article, Inbox
 from mimir.rendering.body import PYGMENTS_MAX_BLOCK_CHARS
 from mimir.store import MessageNotFound, read_message
 from mimir.web._blueprint import bp_web
 from mimir.web.filters import _is_previewable, _lexer_for
-from mimir.web.urls import _abort_404_if_url_date_mismatches, _get_inbox_or_404
+from mimir.web.urls import (
+    _abort_404_if_url_date_mismatches,
+    _abort_404_unless_linked,
+    _get_inbox_or_404,
+)
 
 _HEADER_CTL_RE = re.compile(r"[\x00-\x1f\x7f]")
 
@@ -89,15 +92,7 @@ def _fetch_article_for_attachment(
     article = session.get(Article, article_id)
     if article is None:
         abort(404)
-    # Article must be linked to the URL's inbox (cross-posts have one row per inbox).
-    linked = session.execute(
-        select(ArticleList.article_id).where(
-            ArticleList.article_id == article_id,
-            ArticleList.inbox_id == inbox.id,
-        )
-    ).scalar_one_or_none()
-    if linked is None:
-        abort(404)
+    _abort_404_unless_linked(session, inbox, article_id)
     _abort_404_if_url_date_mismatches(article, year, month)
     try:
         parsed = read_message(session, inbox, article.message_id)

@@ -11,6 +11,7 @@ from datetime import date as date_cls
 
 from flask import abort, make_response, render_template, request
 
+from mimir.archive_year import year_highlights
 from mimir.dashboard import messages_in_window, monthly_volume
 from mimir.extensions import SessionLocal
 from mimir.lifecycle_status import lifecycle_status_for_articles
@@ -21,13 +22,17 @@ from mimir.listings import (
     listing_for_month,
     listing_since,
 )
+from mimir.release_history import release_history_path, releases_tagged_in
+from mimir.seo.descriptions import archive_description, description_subject, plural
 from mimir.seo.sitemaps import WEEK_SEC, archive_sitemap_ttl
+from mimir.subsystems import is_addressable_subsystem_name, subsystem_path
 from mimir.threading import (
     THREADS_SINCE_MAX_DAYS,
     THREADS_SINCE_MAX_THREADS,
     since_window_start,
 )
 from mimir.web._blueprint import bp_web
+from mimir.web.filters import _redact_trailer_address
 from mimir.web.urls import (
     _MIN_ARCHIVE_YEAR,
     _get_inbox_or_404,
@@ -37,6 +42,7 @@ from mimir.web.urls import (
     _year_in_range,
     listing_options,
     listing_url,
+    thread_page_url,
 )
 
 # Cap for the month-archive thread list. A busy month on lkml has
@@ -44,6 +50,18 @@ from mimir.web.urls import (
 # 1 MB. The view shows the most-recent N + the total-message count
 # from `monthly_volume` so context isn't lost.
 MONTH_THREAD_CAP = 100
+# Subjects offered to a month or year description, busiest first; the
+# 160-character budget usually admits two or three.
+DESCRIPTION_SUBJECTS = 4
+_MONTH_NAMES = [date_cls(2000, m, 1).strftime("%B") for m in range(1, 13)]
+
+
+def _subjects(subjects) -> list[str]:
+    """Description subjects, hiding what the page's redactor hides."""
+    return [
+        description_subject(s, _redact_trailer_address)
+        for s in list(subjects)[:DESCRIPTION_SUBJECTS]
+    ]
 
 
 def _daily_view(inbox_name: str, day: date_cls, heading: str):
@@ -163,8 +181,9 @@ def threads_since_view(inbox_name: str, since_str: str):
 @bp_web.route("/<inbox_name>/<int:year>/")
 def year_archive(inbox_name: str, year: int):
     """Year view for an inbox: 12 month rows with a per-month message
-    count and a bar scaled to the busiest month. Rows with messages
-    link to the month view."""
+    count and a bar scaled to the busiest month, the year's busiest
+    threads and subsystems, and the Linux releases tagged that year
+    (#1288). Rows with messages link to the month view."""
     if not _year_in_range(year):
         abort(404)
     now = datetime.now(UTC)
@@ -176,6 +195,15 @@ def year_archive(inbox_name: str, year: int):
         has_next = year + 1 <= _max_archive_year() and (
             monthly_volume(session, inbox, year + 1).total > 0
         )
+        highlights = year_highlights(session, inbox, year, today=now.date())
+    busiest_month = max(volume.months, key=lambda mc: (mc[1], -mc[0]))
+    if volume.total:
+        head = (
+            f"{plural(volume.total, 'message')} on {inbox.name} in {year}, "
+            f"the most in {_MONTH_NAMES[busiest_month[0] - 1]}"
+        )
+    else:
+        head = f"No messages on {inbox.name} in {year}"
     response = make_response(
         render_template(
             "year.html",
@@ -187,8 +215,39 @@ def year_archive(inbox_name: str, year: int):
             next_year=year + 1 if has_next else None,
             is_current_year=year == now.year,
             current_month=now.month,
+            year_description=archive_description(
+                head, _subjects(t.subject for t in highlights.threads)
+            ),
+            top_threads=[
+                (thread_page_url(t.id, t.date, inbox.name), t.subject, t.count)
+                for t in highlights.threads
+            ],
+            # Linked only where the route resolves the name back (#554).
+            top_subsystems=[
+                (
+                    subsystem_path(inbox.name, s.name)
+                    if is_addressable_subsystem_name(s.name)
+                    else None,
+                    s.name,
+                    s.count,
+                )
+                for s in highlights.subsystems
+            ],
+            releases=[
+                (release_history_path(tag), tag, tagged)
+                for tag, tagged in releases_tagged_in(year)
+            ],
         )
     )
+    # A closed year's counts and highlights no longer move, so the edge
+    # may keep it as long as its sitemap entry; the open year keeps the
+    # endpoint's plain `max-age=600`, as before.
+    if year < now.year:
+        edge = archive_sitemap_ttl(year, None, now.date())
+        response.headers["Cloudflare-CDN-Cache-Control"] = f"max-age={edge}"
+    # Body digest: every input (caches, the release row, the allowlist the
+    # description's redaction reads, config and base-template globals)
+    # reaches the validator by construction.
     response.add_etag()
     return response.make_conditional(request)
 
@@ -203,11 +262,10 @@ def month_archive(inbox_name: str, year: int, month: int):
     start = datetime(year, month, 1, tzinfo=UTC)
     with SessionLocal() as session:
         inbox = _get_inbox_or_404(session, inbox_name)
-        threads = filter_threads(
-            listing_for_month(session, inbox, year, month), selected
-        )
-        matching_threads = len(threads)
-        threads = threads[:MONTH_THREAD_CAP]
+        every_thread = listing_for_month(session, inbox, year, month)
+        shown = filter_threads(every_thread, selected)
+        matching_threads = len(shown)
+        threads = shown[:MONTH_THREAD_CAP]
         # Reuse the cached `monthly_volume` count, keeps the warm-
         # path off the COUNT(*) over the month's article rows.
         volume = monthly_volume(session, inbox, year)
@@ -225,13 +283,32 @@ def month_archive(inbox_name: str, year: int, month: int):
     else:
         next_year, next_month = year, month + 1
 
+    # A filtered view describes what it lists, as its body does: matching
+    # threads only, never a subject the filter left out.
+    month_label = start.strftime("%B %Y")
+    if not total:
+        head = f"No messages on {inbox.name} in {month_label}"
+    elif selected == "all":
+        head = (
+            f"{plural(total, 'message')} in "
+            f"{plural(len(every_thread), 'thread')} "
+            f"on {inbox.name} in {month_label}"
+        )
+    else:
+        head = (
+            f"{plural(len(shown), 'matching thread')} on {inbox.name} in {month_label}"
+        )
+    busiest = sorted(shown, key=lambda t: (-t.recent_count, t.id))
     response = render_template(
         "month.html",
         inbox_name=inbox.name,
         current_inbox=inbox.name,
         year=year,
         month=month,
-        month_label=start.strftime("%B %Y"),
+        month_label=month_label,
+        month_description=archive_description(
+            head, _subjects(t.subject for t in busiest[:DESCRIPTION_SUBJECTS])
+        ),
         threads=threads,
         total_messages=total or 0,
         thread_cap=MONTH_THREAD_CAP,

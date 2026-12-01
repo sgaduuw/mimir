@@ -453,12 +453,18 @@ def _run_triage(
     return out
 
 
+# Rows the dashboard's needs-attention queue shows, shared by the route,
+# the slow warm (the limit is in the cache key) and the meta description,
+# which quotes a full queue as a lower bound rather than as the total.
+NEEDS_ATTENTION_LIMIT = 10
+
+
 def needs_attention_patches_in_subsystem(
     session: Session,
     inbox: Inbox,
     subsystem: Subsystem,
     days: int | None = None,
-    limit: int = 10,
+    limit: int = NEEDS_ATTENTION_LIMIT,
     *,
     force: bool = False,
 ) -> list[PatchAttention]:
@@ -533,6 +539,7 @@ def quiet_patches_in_subsystem(
 
 __all__ = [
     "PatchAttention",
+    "NEEDS_ATTENTION_LIMIT",
     "needs_attention_patches_in_subsystem",
     "quiet_patches_in_subsystem",
 ]

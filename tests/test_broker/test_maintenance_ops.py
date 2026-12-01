@@ -617,7 +617,11 @@ def test_update_mainline_warms_activity_only_after_a_reload(monkeypatch, reloade
 
     assert reply.ok
     assert warmed == (
-        ["most_active_subsystems_global (7d)", "most_active_maintainers (7d)"]
+        [
+            "most_active_subsystems_global (7d)",
+            "most_active_maintainers (7d)",
+            "maintainer_recent (30d)",
+        ]
         if reloaded
         else []
     )

@@ -17,7 +17,7 @@
     <span class="avatar maintainer-initials" aria-hidden="true">{{ (words[0][0] ~ (words[-1][0] if words|length > 1 else ''))|upper }}</span>
     <div>
       <h1>{{ display_name }}</h1>
-      <p><code>{{ profile.address }}</code> · Maintainer of {{ profile.subsystems|length }} subsystem{{ '' if profile.subsystems|length == 1 else 's' }} · Reviews seen in {{ review_inboxes|length }} inbox{{ '' if review_inboxes|length == 1 else 'es' }} · <a href="{{ maintainer_feed_url }}">Atom feed</a></p>
+      <p><code>{{ profile.address }}</code> · Maintainer of {{ profile.subsystems|length }} subsystem{{ '' if profile.subsystems|length == 1 else 's' }} · Reviews seen in {{ review_inboxes|length }} inbox{{ '' if review_inboxes|length == 1 else 'es' }}{% if recent is not none %} · {{ recent.message_count }} message{{ '' if recent.message_count == 1 else 's' }} and {{ recent.review_count }} review trailer{{ '' if recent.review_count == 1 else 's' }} in the last {{ recent_window_days }} days{% endif %} · <a href="{{ maintainer_feed_url }}">Atom feed</a></p>
     </div>
   </header>
 
@@ -26,30 +26,70 @@
   <ul class="maintainer-subsystems">
     {% for subsystem_name, status in profile.subsystems %}
     {% set target = subsystem_targets.get(subsystem_name) %}
-    <li><strong>{% if target %}<a href="{{ target }}">{{ subsystem_name|subsystem_label }}</a>{% else %}{{ subsystem_name|subsystem_label }}{% endif %}</strong>{{ status_pill(status) }}</li>
+    {% set act = subsystem_activity.get(subsystem_name) %}
+    <li><strong>{% if target %}<a href="{{ target }}">{{ subsystem_name|subsystem_label }}</a>{% else %}{{ subsystem_name|subsystem_label }}{% endif %}</strong>{{ status_pill(status) }}
+      {%- if act %}<small class="maintainer-subsystem-activity">{{ act.message_count }} message{{ '' if act.message_count == 1 else 's' }} in 7 days, busiest on {{ act.inbox }}, last <time datetime="{{ act.last_activity.isoformat() }}">{{ act.last_activity.strftime('%Y-%m-%d') }}</time></small>{% endif %}</li>
     {% endfor %}
   </ul>
   {% else %}
   <p><em>No indexed subsystems.</em></p>
   {% endif %}
 
-  {% if recent_messages is not none %}
+  {% if co_maintainers %}
+  <section id="co-maintainers" aria-labelledby="co-maintainers-heading">
+    <h2 id="co-maintainers-heading">Co-maintainers</h2>
+    <ul class="maintainer-review-chips">
+      {% for peer in co_maintainers %}
+      {% set peer_name = peer.name|listing_name %}
+      <li><a href="{{ peer.url }}"><span>{{ peer_name if peer_name != 'unknown sender' else peer.address }}</span></a></li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
+  {% if recent is not none %}
   <section id="recent-messages" aria-labelledby="recent-messages-heading">
     <h2 id="recent-messages-heading">Recent messages</h2>
-    <p class="muted">From the last {{ feed_window_days }} days, across mailing lists.</p>
-    {% if recent_messages %}
+    <p class="muted">Newest of {{ recent.message_count }} in the last {{ recent_window_days }} days, across mailing lists.</p>
+    {% if recent.messages %}
     <ul class="recent-list">
-      {% for row in recent_messages %}
+      {% for row in recent.messages %}
       <li class="recent-row">
         <time datetime="{{ row.date.isoformat() }}">{{ row.date.strftime('%Y-%m-%d %H:%M') }}</time>
-        <a href="{{ row.url }}">{{ row.article.subject|clean_subject or '(no subject)' }}</a>
-        <span class="recent-sender">{{ row.article.author|listing_sender }} · {{ row.inbox }}</span>
+        <a href="{{ row.url }}">{{ row.subject|clean_subject or '(no subject)' }}</a>
+        <span class="recent-sender">{{ row.inbox }}</span>
       </li>
       {% endfor %}
     </ul>
     {% else %}
-    <p><em>No messages in the last {{ feed_window_days }} days.</em></p>
+    <p><em>No messages in the last {{ recent_window_days }} days.</em></p>
     {% endif %}
+  </section>
+
+  <section id="recent-reviews" aria-labelledby="recent-reviews-heading">
+    <h2 id="recent-reviews-heading">Recent reviews</h2>
+    <p class="muted">Messages carrying their Reviewed-by, Acked-by or Tested-by in the last {{ recent_window_days }} days, newest first.</p>
+    {% if recent.reviews %}
+    <ul class="recent-list">
+      {% for row in recent.reviews %}
+      <li class="recent-row recent-row--review">
+        <time datetime="{{ row.date.isoformat() }}">{{ row.date.strftime('%Y-%m-%d %H:%M') }}</time>
+        <a href="{{ row.url }}">{{ row.subject|clean_subject or '(no subject)' }}</a>
+        <span class="recent-sender">{{ row.roles|join(', ') }} · {{ row.author|listing_sender }} · {{ row.inbox }}</span>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p><em>No review trailers in the last {{ recent_window_days }} days.</em></p>
+    {% endif %}
+  </section>
+  {% endif %}
+
+  {% if pull_rows %}
+  <section id="pull-requests" aria-labelledby="pull-requests-heading">
+    <h2 id="pull-requests-heading">Pull requests to Linus</h2>
+    <p class="muted">{% if pull_anchor %}Since {{ pull_anchor }}. {% endif %}See the <a href="{{ url_for('web.merge_window_page') }}">merge window</a> for every tree.</p>
+    {% with closed_tag = none %}{% include "_pull_cards.html" %}{% endwith %}
   </section>
   {% endif %}
 

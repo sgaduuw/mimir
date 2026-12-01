@@ -11,6 +11,25 @@ changes, not internal refactors. Categories: **Added**,
 
 ## [Unreleased]
 
+## [5.13.0], 2026-12-01
+
+### Added
+
+- Maintainer profiles (`/maintainers/<address>`) show the last 30 days of activity: the newest 15 messages the maintainer sent and the newest 15 messages carrying their Reviewed-by, Acked-by or Tested-by, with window totals. They also show the maintainer's pull requests to Linus this cycle with their state, a seven-day message count, busiest inbox and last activity for each maintained subsystem, and links to co-maintainers. A new hourly slow-tier target, `maintainer_recent (30d)`, computes all of it except the co-maintainer list; requests only read the cache, and compute only that list on a miss (one indexed query, cached with the MAINTAINERS rules version). On production (2026-11-30) the window held 216,643 articles and 61,860 review trailers; its two queries took about half a second, with author parsing in Python on top.
+- Year archives (`/<inbox>/<YYYY>/`) list the year's ten busiest threads (by messages that year, in that inbox), the ten subsystems its patches touched most, and the Linux releases tagged that year, linked to their release history pages. Threads and subsystems come from one row per inbox-year, cached for 30 days once the year is closed and hourly while it is open, keyed by the MAINTAINERS rules version. The hourly slow warm keeps the open year's row (and its monthly counts) filled under a new `year archive (current year)` target; a closed year's cold row is computed on the request. A thread whose `thread_root_id` is only partly materialised is left out of the busiest threads rather than counted short and linked to a thread page that lacks its unrooted messages. Measured on production for lkml 2025 (2026-11-30): 0.63 s and 0.81 s of SQL plus about 2 s of path matching (laptop figure), next to the existing 0.73 s monthly count. Releases are read from a new row the existing `front_releases` fast-tier target fills (#1288).
+- Each `/sitemap-maintainers.xml` entry carries a `<lastmod>`: the date of the profile's newest 30-day posting or review, the same date as the page's structured-data `dateModified`. Profiles with no activity in the window stay undated.
+
+### Changed
+
+- Subsystem dashboards (`/<inbox>/subsystems/<name>/`) describe their own data in the meta description (patches this week, reviewed patches awaiting pickup, quoted as "10+" when the ten-row queue is full, the most active reviewers, by display name only) instead of a fixed sentence, carry `CollectionPage` structured data whose `dateModified` is the same date as the inbox sitemap's `<lastmod>`, and are served `public, no-cache` with an ETag over the rendered body (was `public, max-age=600` with no validator), so conditional requests get a 304 until the page changes. No new queries: the weekly figure and the date come from the activity row the sitemap already reads (#1286).
+- Maintainer profiles are served `public, no-cache` with an ETag over the rendered body (was `public, max-age=600` with no validator), so conditional requests get a 304 until the page changes. The meta description leads with the 30-day message and review totals, and the structured data names the maintained subsystems as `knowsAbout`. The recent-messages section no longer depends on someone having fetched the maintainer's Atom feed.
+- Month and year archive meta descriptions are built from the page's data: message and thread counts, the busiest month for a year, and the busiest thread subjects, within 160 characters, with addresses hidden as the page's redactor hides them. They were fixed templates ("Threads on netdev for November 2026."). A closed year archive sends `Cloudflare-CDN-Cache-Control` with its sitemap entry's origin TTL (up to 30 days); the open year is unchanged (#1288).
+- The `sitemap:maintainers` slow warm target is folded into `maintainer_recent (30d)`, which writes the sitemap from the rows it computes.
+- `/inboxes/`, `/subsystems/` and `/maintainers/` have their own meta descriptions instead of the home page's: the inbox count and the busiest lists over 30 days, or this week's active count and the busiest subsystems or most active reviewers. Their letter and search pages count their own slice, and attachment previews name the file (#1289). The three directories are served `public, no-cache` with an ETag over the rendered body (was `public, max-age=300` with no validator). A test now fails if any page template other than the home page falls back to the default description.
+- Inbox landing pages (`/<inbox>/`) describe the last seven days in their meta description: the message count, the busiest thread with its reply count, and the newer of the latest pull request and release announcement, within 160 characters and with hidden addresses redacted. A quiet week keeps the all-time sentence. The page is served `public, no-cache` with an ETag over the rendered body (was `public, max-age=60` with no validator), so a revalidation is a 304 until the page changes (#1287).
+- dulwich 1.2.21 to 1.2.22 (patch release, #1283).
+- Internal refactor, no change in behaviour: checks that were repeated in several places now each live in one shared helper. These are the page count shared by the thread pager and the sitemaps, the inbox-membership 404 and the conditional-GET 304 used by the message, thread, attachment and API routes, the subsystem path-glob SQL predicates, the daily-volume sparkline query, and the broker error text in the `admin` CLI (#1282).
+
 ## [5.12.0], 2026-11-30
 
 ### Changed
@@ -6997,7 +7016,7 @@ indexer line (post-rewrite from the early NNTP/mongo prototype).
 - `git clone` argv hardened against manifest-driven injection.
 - Pinned CDN assets with SRI hashes.
 
-[Unreleased]: https://github.com/sgaduuw/mimir/compare/v5.12.0...HEAD
+[Unreleased]: https://github.com/sgaduuw/mimir/compare/v5.13.0...HEAD
 [3.11.1]: https://github.com/sgaduuw/mimir/releases/tag/v3.11.1
 [3.11.0]: https://github.com/sgaduuw/mimir/releases/tag/v3.11.0
 [3.10.1]: https://github.com/sgaduuw/mimir/releases/tag/v3.10.1

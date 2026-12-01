@@ -72,16 +72,19 @@ def _inject_template_globals() -> dict:
 # minute to surface; pagination and 404s/redirects skip caching.
 _CACHE_CONTROL_BY_ENDPOINT = {
     "web.index": "public, max-age=300",
-    "web.inboxes_page": "public, max-age=300",
-    "web.subsystem_directory": "public, max-age=300",
-    "web.maintainer_directory": "public, max-age=300",
+    # The directories set a body-digest ETag (#1289), so revalidate.
+    "web.inboxes_page": "public, no-cache",
+    "web.subsystem_directory": "public, no-cache",
+    "web.maintainer_directory": "public, no-cache",
     "web.release_history_index": "public, max-age=300",
     "web.release_history_detail": "public, max-age=300",
-    "web.inbox_dashboard": "public, max-age=60",
+    # The route sets a body-digest ETag (#1287), so revalidate every time.
+    "web.inbox_dashboard": "public, no-cache",
     "web.daily_today": "public, max-age=60",
     "web.daily_yesterday": "public, max-age=600",
     "web.threads_since_view": "public, max-age=600",
-    "web.subsystem_dashboard": "public, max-age=600",
+    # The route sets a body-digest ETag, so revalidate every time (#1286).
+    "web.subsystem_dashboard": "public, no-cache",
     "web.subsystem_index": "public, max-age=600",
     "web.year_archive": "public, max-age=600",
     "web.month_archive": "public, max-age=600",
@@ -109,9 +112,9 @@ _CACHE_CONTROL_BY_ENDPOINT = {
     # at the edge just like the warmed sitemap surfaces.
     "web.archive_sitemap": "public, max-age=300",
     "web.maintainers_sitemap": "public, max-age=300",
-    # Profiles follow MAINTAINERS, review trailers and warmed subsystem targets.
-    # Keep the edge lifetime short enough to pick up refreshed destinations.
-    "web.maintainer_view": "public, max-age=600",
+    # Profiles follow MAINTAINERS, review trailers and hourly warmed activity.
+    # The route sets a body-digest ETag, so revalidate every time.
+    "web.maintainer_view": "public, no-cache",
     "web.message_id_lookup": "public, max-age=3600",
     "web.message_id_lookup_alias": "public, max-age=3600",
     "web.message_id_lookup_all_alias": "public, max-age=3600",

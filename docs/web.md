@@ -94,6 +94,15 @@ posting across inboxes and paths, separately from its matching count. Quiet
 patches start collapsed; ownership, file inclusions/exclusions and reviewer
 activity sit in a sidebar that stacks on smaller screens.
 
+A dashboard's meta description quotes its own figures: patches this week (from
+the cached seven-day activity row the inbox sitemap also reads), reviewed
+patches awaiting pickup, and up to three active reviewers by display name. A
+cold or empty figure is left out. Its `CollectionPage` structured data carries
+the same description and, when that activity row exists, a `dateModified` equal
+to the sitemap `<lastmod>`. Dashboards are served `public, no-cache` with an
+ETag digesting the rendered body, so a matching revalidation is a 304 and any
+change to what the page shows, configuration included, moves the tag.
+
 The subsystem index lists addressable active subsystems in activity order,
 with seven-day message counts, proportional bars, maintainer summaries and
 last-activity dates. Its columns stack on phones. It can be empty before a
@@ -135,16 +144,27 @@ Counts cover all indexed review-trailer events: multiple roles on one message
 count separately, and cross-posts contribute to each inbox. They are not counts
 of unique patches or people.
 
-Profiles show up to 15 recent messages from the last five days when both the
-maintainer feed listing and its canonical link snapshot are cached. They share
-the feed's identities and destinations. A cached empty window shows an empty
-state, while a missing or expired snapshot leaves the section out. Requests
-never run the feed query to fill this section. Feed requests populate these
-snapshots. Slow warming still covers profile metadata, review counts and
-subsystem targets, without adding a bulk maintainer-feed warm. Structured data
-uses the newest displayed message date as its activity `dateModified`, not a
-complete modification history for ownership and review summaries. Profile HTTP
-cache policy is unchanged.
+Profiles show the last 30 days of activity from the hourly slow-tier target
+`maintainer_recent (30d)`: up to 15 newest messages the maintainer sent, up to
+15 newest messages carrying their Reviewed-by, Acked-by or Tested-by (with the
+roles and the patch author, redacted as elsewhere), and the window totals. A
+retired `.mailmap` address folds into its current `M:` address, as on the front
+page. Links name each message's canonical location, the same predicate as the
+maintainer feed. Subsystem cards add the section's seven-day message count,
+busiest inbox and last activity, copied from the global subsystem ranking at
+warm time. A Co-maintainers list links every other current `M:` address that
+shares a section (up to 24). When the pull requests to Linus are cached, the
+maintainer's own appear with their merged, waiting, rejected or unclear state.
+A quiet month shows empty states; a cold row leaves the sections out. Requests
+compute none of it except the co-maintainer list, one indexed query cached
+with the MAINTAINERS rules version. The meta description leads with the 30-day totals.
+Structured data names the subsystems as `knowsAbout` and dates the newest
+displayed posting or review as `dateModified`, the same date as the sitemap
+`<lastmod>`. It does not move when an item ages out of the window.
+
+Profiles are served `public, no-cache` with an ETag digesting the rendered
+body, so a matching revalidation is a 304 and any change to what the page
+shows, configuration included, moves the tag.
 
 Profiles also advertise an Atom feed of messages sent by that maintainer across
 configured inboxes. Exact parsed From addresses include kernel mailmap aliases;
@@ -164,7 +184,7 @@ its canonical message URL; a wrong date or an unknown list still returns 404.
 | --- | --- |
 | `/` | Header figures, a Message-ID lookup form, the merge window's figures, the five latest mainline releases, the eight busiest inboxes this month, active subsystems and maintainer activity this week, and a link to every inbox |
 | `/inboxes/` | Every inbox on one line, pinned inboxes first (filter and sort need JavaScript) |
-| `/<inbox>/` | Inbox dashboard |
+| `/<inbox>/` | Inbox dashboard: active threads, recent messages, pull requests, release announcements, active subsystems; `public, no-cache` with a body-digest ETag, and a meta description of the last seven days |
 | `/<inbox>/today`, `/<inbox>/yesterday` | UTC daily views, 100 threads per page (`?page=2`) |
 | `/<inbox>/since/<date>` | Activity since an ISO date (`YYYY-MM-DD`), limited to the last 90 days |
 | `/<inbox>/<YYYY>/`, `/<inbox>/<YYYY>/<MM>/` | Year and month archives |
@@ -189,7 +209,7 @@ its canonical message URL; a wrong date or an unknown list still returns 404.
 | `/subsystems/<letter>/` | All subsystems in that letter bucket, including quiet entries |
 | `/maintainers/` | Global current-maintainer directory letter index |
 | `/maintainers/<letter>/` | Current maintainers in that display-name bucket, with subsystem totals and weekly review trailers |
-| `/maintainers/<address>` | Cross-inbox maintainer profile |
+| `/maintainers/<address>` | Cross-inbox maintainer profile: subsystems with weekly activity, co-maintainers, 30-day postings and reviews, pull requests to Linus, all-time review counts |
 | `/merge-window` | Patches in linux-next not yet in Linus's tree, by kernel subsystem; linked commits only |
 | `/merge-window/subsystems/<anchor>` | One subsystem's queued patches, every posting; noindex, no canonical. The main page lists a larger subsystem's newest 10 postings and links here for the rest; a smaller subsystem's disclosure holds only a link here. Under HTMX the same URL answers with the rows alone, which those links swap in place (`Vary: HX-Request`) |
 | `/merge-window/history` | Closed Linux releases, dates, release-candidate phases and recorded mailing-list references; lists releases with references or pull requests to Linus |
@@ -358,7 +378,7 @@ their membership can be determined.
 | `/<inbox>/sitemap.xml` | Inbox, archive pages, and active subsystems |
 | `/<inbox>/<YYYY>/sitemap.xml` | A year's thread pages |
 | `/<inbox>/<YYYY>/<MM>/sitemap.xml` | A month's thread pages |
-| `/sitemap-maintainers.xml` | Supported maintainer profiles |
+| `/sitemap-maintainers.xml` | Supported maintainer profiles, each dated by its newest 30-day posting or review |
 
 `/llms.txt` stays outside search sitemaps. Agents discover it through the
 `LLM-Context:` record in `robots.txt` and its well-known path.
@@ -435,8 +455,11 @@ stored locally; native links and forms remain usable without JavaScript.
 Successful month archive pages send `Cloudflare-CDN-Cache-Control` with
 `max-age=600` for the current or a future month, `max-age=3600` for the
 previous month, and `max-age=604800` for older months, using the UTC date.
-Browser caching stays `Cache-Control: public, max-age=600`. Year archives
-do not send this edge header. Filters keep their own query-string URLs;
+Browser caching stays `Cache-Control: public, max-age=600`. A closed year
+archive sends the same header with its sitemap entry's origin TTL: one hour
+for the year just ended, two weeks inside the following year, 30 days after
+that. The open year sends none, as before (#1288). Filters keep their own
+query-string URLs;
 month pages have no separate HTMX representation. Both year and month archives
 use strong ETags of their rendered HTML for GET and HEAD. Matching tags return
 304 with the current cache headers. Body changes, including display settings,
