@@ -2224,6 +2224,18 @@ def test_cache_writes_drain_between_mainline_batches(seeded_db, tmp_path, writer
     )
 
 
+# The real constant, kept before the fixture below blanks it.
+from mimir.mainline import LOCAL_MAILMAP as _SHIPPED_LOCAL_MAILMAP  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _no_local_mailmap(monkeypatch):
+    """Blank mimir's own `.mailmap` lines so the tests here see only the
+    kernel file they build; the one test of the local lines restores
+    them."""
+    monkeypatch.setattr("mimir.mainline.LOCAL_MAILMAP", b"")
+
+
 def _mailmap_rows():
     from mimir.extensions import SessionLocal
     from mimir.models import Mailmap
@@ -2580,3 +2592,52 @@ def test_maintainers_invalidation_failure_does_not_log_completion(
         assert cache.get(keys[0]) is None
         assert cache.get(keys[1]) == "stale"
     assert not caplog.records
+
+
+def test_the_local_mailmap_supplements_the_kernel_one(seeded_db, tmp_path, monkeypatch):
+    """Mimir's own `.mailmap` lines fold an address the kernel file does
+    not cover, and an edit to them alone reloads the pairs and moves the
+    rules version, or cached counts keyed by it would keep the old
+    identities."""
+    from mimir import mainline
+    from mimir.extensions import SessionLocal
+    from mimir.mainline import load_maintainers
+    from mimir.models import MainlineState
+
+    monkeypatch.setattr(mainline, "LOCAL_MAILMAP", _SHIPPED_LOCAL_MAILMAP)
+
+    def cursor():
+        with SessionLocal() as s:
+            return s.scalar(
+                select(MainlineState.last_commit_sha).where(
+                    MainlineState.tree_name == "linus"
+                )
+            )
+
+    path = tmp_path / "tree.git"
+    repo = _bare_repo(path)
+    _commit_maintainers(
+        repo,
+        b"A\nM:\tx <x@example.org>\nF:\tfs/a/\n",
+        mailmap=b"New <new@kernel.org> <old@example.org>\n",
+        ts=1700000000,
+    )
+    repo.close()
+
+    assert load_maintainers(path, tree_name="linus")[0]
+    assert _mailmap_rows()["torvalds@linuxfoundation.org"] == (
+        "torvalds@linux-foundation.org"
+    )
+    assert _mailmap_rows()["old@example.org"] == "new@kernel.org"
+    first = cursor()
+
+    monkeypatch.setattr(
+        mainline,
+        "LOCAL_MAILMAP",
+        mainline.LOCAL_MAILMAP + b"Local <local@kernel.org> <typo@example.org>\n",
+    )
+    assert load_maintainers(path, tree_name="linus")[0], (
+        "a local-only .mailmap change did not reload"
+    )
+    assert _mailmap_rows()["typo@example.org"] == "local@kernel.org"
+    assert cursor() != first, "the rules version did not move"

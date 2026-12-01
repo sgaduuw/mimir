@@ -11,6 +11,10 @@ changes, not internal refactors. Categories: **Added**,
 
 ## [Unreleased]
 
+### Fixed
+
+- Trailers written with `torvalds@linuxfoundation.org`, a misspelling of Linus Torvalds's address, now fold into his identity, so their Acked-by count toward his maintainer profile, front-page review count and reviewer page. Production held 148 such trailers on 2026-12-01, 12 of them Acked-by. Mimir reads a short list of its own `.mailmap` lines after the kernel's, for public aliases upstream does not carry, and this is the first. The pairs reload on the first MAINTAINERS check after the upgrade, which also moves the rules version, so cached counts and message-page ETags keyed by it refresh once.
+
 ## [5.13.0], 2026-12-01
 
 ### Added

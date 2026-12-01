@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from dulwich.mailmap import read_mailmap
+from dulwich.objects import Blob
 from dulwich.repo import Repo
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, insert, select, tuple_
@@ -824,6 +825,39 @@ def _submit_maintainers_replace(
     )
 
 
+# Lines in git's `.mailmap` format, read after the kernel tree's own
+# `.mailmap` as if appended to it, for aliases upstream does not carry.
+# Only add a pair whose link is already public (both addresses sign as
+# the same person in public mail), because folding a hidden address into
+# a shown one publishes the link the redaction exists to keep. A pair
+# that contradicts upstream makes the old address ambiguous, which
+# `_mailmap_rows` drops rather than guess. Drop a line once upstream
+# carries it.
+LOCAL_MAILMAP = (
+    # Linus's address without the hyphen. Production held 148 trailers
+    # under it on 2026-12-01 (Acked-by, Reported-by, Suggested-by, all
+    # named "Linus Torvalds", 2012 to 2026); the kernel `.mailmap` has
+    # no entry for it.
+    b"Linus Torvalds <torvalds@linux-foundation.org> <torvalds@linuxfoundation.org>\n"
+)
+
+
+def compose_rules_key(maintainers_id: str, mailmap_id: str | None = None) -> str:
+    """The rules version for these input blob ids: MAINTAINERS, then
+    the tree's `.mailmap` when it has one, then `LOCAL_MAILMAP` when it
+    is non-empty. One function, so the loader's gate and anything that
+    seeds or expects a cursor build the same string."""
+    parts = [maintainers_id]
+    if mailmap_id is not None:
+        parts.append(mailmap_id)
+    # The local lines are a third input: an edit to them alone must
+    # reload the pairs and move the version cached counts and page ETags
+    # carry. A git blob id, like the other two.
+    if LOCAL_MAILMAP:
+        parts.append(Blob.from_string(LOCAL_MAILMAP).id.decode("ascii"))
+    return ":".join(parts)
+
+
 def _mailmap_rows(data: bytes) -> list[dict]:
     """Lowercased `{old_address, address}` rows from `.mailmap` bytes.
 
@@ -899,19 +933,21 @@ def load_maintainers(
                 f"no MAINTAINERS file at HEAD of {tree_path}; wrong tree?"
             ) from exc
         blob_bytes = repo[blob_sha].data
-        # Git object ids are content-addressed, so this changes if and
-        # only if MAINTAINERS' bytes changed. That is the property the
-        # gate below wants; HEAD is merely correlated with it, and
-        # badly (see this function's docstring).
-        rules_key = blob_sha.decode("ascii")
         # `.mailmap` is optional. Its blob id joins the gate key only
-        # when present, so a tree without one keeps the bare MAINTAINERS
-        # key and an edit to `.mailmap` alone still triggers the reload.
+        # when present, so an edit to `.mailmap` alone still triggers
+        # the reload.
         mailmap_bytes = b""
+        mailmap_id = None
         if b".mailmap" in tree:
             _mode, mailmap_sha = tree[b".mailmap"]
             mailmap_bytes = repo[mailmap_sha].data
-            rules_key += ":" + mailmap_sha.decode("ascii")
+            mailmap_id = mailmap_sha.decode("ascii")
+        # Git object ids are content-addressed, so the key changes if
+        # and only if an input's bytes changed. That is the property the
+        # gate below wants; HEAD is merely correlated with it, and
+        # badly (see this function's docstring).
+        key = compose_rules_key(blob_sha.decode("ascii"), mailmap_id)
+    mailmap_bytes += b"\n" + LOCAL_MAILMAP
 
     # Parse + build the row payloads BEFORE the write so the
     # writer-lock hold is short, then submit one composite WriteOp. The
@@ -971,7 +1007,7 @@ def load_maintainers(
     ran, loaded = _submit_maintainers_replace(
         writer,
         tree_name,
-        rules_key,
+        key,
         force,
         sub_rows,
         mailmap_rows,

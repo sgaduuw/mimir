@@ -2,6 +2,8 @@
 
 `.mailmap` is the only source of identity: a retired address maps to
 one canonical address, one hop, ambiguous old addresses have no row.
+The kernel file is read with `mimir.mainline.LOCAL_MAILMAP` appended,
+a few public aliases upstream does not carry.
 The write side is `mimir.mainline`; this module only reads.
 """
 
