@@ -23,7 +23,7 @@ from mimir.listings import (
     listing_since,
 )
 from mimir.release_history import release_history_path, releases_tagged_in
-from mimir.seo.descriptions import archive_description, description_subject
+from mimir.seo.descriptions import archive_description, description_subject, plural
 from mimir.seo.sitemaps import WEEK_SEC, archive_sitemap_ttl
 from mimir.subsystems import is_addressable_subsystem_name, subsystem_path
 from mimir.threading import (
@@ -54,10 +54,6 @@ MONTH_THREAD_CAP = 100
 # 160-character budget usually admits two or three.
 DESCRIPTION_SUBJECTS = 4
 _MONTH_NAMES = [date_cls(2000, m, 1).strftime("%B") for m in range(1, 13)]
-
-
-def _plural(n: int, word: str) -> str:
-    return f"{n:,} {word}{'' if n == 1 else 's'}"
 
 
 def _subjects(subjects) -> list[str]:
@@ -203,7 +199,7 @@ def year_archive(inbox_name: str, year: int):
     busiest_month = max(volume.months, key=lambda mc: (mc[1], -mc[0]))
     if volume.total:
         head = (
-            f"{_plural(volume.total, 'message')} on {inbox.name} in {year}, "
+            f"{plural(volume.total, 'message')} on {inbox.name} in {year}, "
             f"the most in {_MONTH_NAMES[busiest_month[0] - 1]}"
         )
     else:
@@ -294,13 +290,13 @@ def month_archive(inbox_name: str, year: int, month: int):
         head = f"No messages on {inbox.name} in {month_label}"
     elif selected == "all":
         head = (
-            f"{_plural(total, 'message')} in "
-            f"{_plural(len(every_thread), 'thread')} "
+            f"{plural(total, 'message')} in "
+            f"{plural(len(every_thread), 'thread')} "
             f"on {inbox.name} in {month_label}"
         )
     else:
         head = (
-            f"{_plural(len(shown), 'matching thread')} on {inbox.name} in {month_label}"
+            f"{plural(len(shown), 'matching thread')} on {inbox.name} in {month_label}"
         )
     busiest = sorted(shown, key=lambda t: (-t.recent_count, t.id))
     response = render_template(

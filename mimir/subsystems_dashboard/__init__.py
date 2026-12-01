@@ -60,6 +60,7 @@ from mimir.subsystems_dashboard.reviewers import (
     articles_reviewed_by,
 )
 from mimir.subsystems_dashboard.triage import (
+    NEEDS_ATTENTION_LIMIT,
     PatchAttention,
     needs_attention_patches_in_subsystem,
     quiet_patches_in_subsystem,
@@ -78,6 +79,7 @@ __all__ = [
     "daily_volume_in_subsystem",
     "most_active_subsystems_global",
     "most_active_subsystems_in_inbox",
+    "NEEDS_ATTENTION_LIMIT",
     "needs_attention_patches_in_subsystem",
     "quiet_patches_in_subsystem",
     "recent_postings_in_subsystem",

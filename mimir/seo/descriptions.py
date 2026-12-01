@@ -28,12 +28,18 @@ _MIN_EXCERPT = 20
 _GREETING_MAX = 30
 
 
+def plural(n: int, singular: str, plural_form: str | None = None) -> str:
+    """`n` with thousands separators and the noun agreeing with it. The one
+    helper every meta description counts with, so they all print alike."""
+    return f"{n:,} {singular if n == 1 else plural_form or singular + 's'}"
+
+
 def _clip(text: str, limit: int) -> str:
     """`text` cut at the last space inside `limit`, with an ellipsis
     when it was cut. A string with no space is hard-cut."""
     if len(text) <= limit:
         return text
-    head = text[: limit - 3]
+    head = text[: max(limit - 3, 0)]
     cut = head.rfind(" ")
     if cut > 0:
         head = head[:cut]
@@ -109,17 +115,13 @@ def thread_description(
     """
     subject = _clip(subject or "(no subject)", 110)
     sep = " " if subject[-1] in ".?!" else ". "
-    people = (
-        ""
-        if total == 1
-        else f" from {participants:,} participant{'' if participants == 1 else 's'}"
-    )
+    people = "" if total == 1 else f" from {plural(participants, 'participant')}"
     if total_pages > 1:
         lo = (page - 1) * page_size + 1
         hi = min(page * page_size, total)
         counts = f"Messages {lo:,} to {hi:,} of {total:,}"
     else:
-        counts = f"{total:,} message{'' if total == 1 else 's'}"
+        counts = plural(total, "message")
     head = f"{subject}{sep}{counts}{people} on {inbox_name}{_span(first, last)}"
     return with_excerpt(head, excerpt if page == 1 else "")
 

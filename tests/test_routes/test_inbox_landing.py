@@ -98,7 +98,7 @@ def test_description_hides_addresses_the_page_would_hide(client, session):
     _week(session, busy_subject="Question from someone@private.example")
     desc = _description(client.get(PAGE))
     assert "someone@private.example" not in desc
-    assert "Question from <hidden>" in desc
+    assert "Question from <redacted>" in desc
 
 
 def test_quiet_week_keeps_the_all_time_description(client, session):
