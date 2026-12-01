@@ -40,7 +40,12 @@ from mimir.maintainer_directory import (
 from mimir.merge_window import merge_window
 from mimir.models import Inbox, Subsystem
 from mimir.release_history import front_releases, release_history_path
-from mimir.seo import _json_ld_inbox, _json_ld_inboxes, _json_ld_index
+from mimir.seo import (
+    _json_ld_inbox,
+    _json_ld_inboxes,
+    _json_ld_index,
+    _json_ld_subsystem,
+)
 from mimir.seo.descriptions import with_names
 from mimir.subsystems import (
     is_addressable_subsystem_name,
@@ -56,6 +61,7 @@ from mimir.subsystems_dashboard import (
     needs_attention_patches_in_subsystem,
     quiet_patches_in_subsystem,
     recent_postings_in_subsystem,
+    subsystem_activity_in_inbox,
 )
 from mimir.subsystems_dashboard.recent import (
     RECENT_POSTINGS_LIMIT,
@@ -65,10 +71,12 @@ from mimir.threading import active_threads
 from mimir.web._blueprint import bp_web
 from mimir.web.filters import (
     _clean_subject_filter,
+    _listing_name_filter,
     _pull_label,
     _redact_subject_addresses,
     _relative_time,
     _release_label,
+    _subsystem_label_filter,
 )
 from mimir.web.routes.search import SEARCH_QUERY_MAX_LEN, SEARCH_QUERY_MIN_LEN
 from mimir.web.urls import (
@@ -133,6 +141,21 @@ def _inbox_summaries(session: Session) -> list[dict]:
             }
         )
     return summaries
+
+
+def _body_digest_response(body: str) -> Response:
+    """A 304 when the client holds this body's digest, else the body with it.
+
+    Shared by the inbox landing page and the subsystem dashboard, whose
+    validators are a digest of the rendered bytes (CONTEXT.md "What the page
+    ETags version").
+    """
+    etag = hashlib.blake2s(body.encode(), digest_size=16).hexdigest()
+    if (cached := _not_modified(etag)) is not None:
+        return cached
+    response = Response(body)
+    response.set_etag(etag)
+    return response
 
 
 def _busiest(inbox_summaries: list[dict]) -> list[dict]:
@@ -340,12 +363,7 @@ def inbox_dashboard(inbox_name: str):
     # digesting the bytes makes every input (data, allowlist, render cap,
     # site base, base-template globals) a validator input by construction.
     # Same shape and reasoning as the maintainer profile (#1285).
-    etag = hashlib.blake2s(body.encode(), digest_size=16).hexdigest()
-    if (cached := _not_modified(etag)) is not None:
-        return cached
-    response = Response(body)
-    response.set_etag(etag)
-    return response
+    return _body_digest_response(body)
 
 
 # Google truncates snippets around here; the description is built to fit.
@@ -468,6 +486,49 @@ def subsystem_index(inbox_name: str):
         )
 
 
+# Reviewers the subsystem description names; the page lists up to ten.
+DESCRIPTION_REVIEWERS = 3
+
+
+def _plural(count: int, singular: str, plural: str) -> str:
+    return f"{count} {singular if count == 1 else plural}"
+
+
+def _subsystem_description(
+    label: str, inbox_name: str, activity, needs_attention, reviewers
+) -> str:
+    """Summarise the page's own figures, so each dashboard's snippet differs
+    and moves with its data. A clause whose source is cold or empty is left
+    out rather than claimed as zero. Reviewer names go through the page's
+    `listing_name` redaction and a nameless reviewer is skipped, so no
+    address reaches the head that the body would hide."""
+    clauses = []
+    if activity is not None:
+        clauses.append(
+            _plural(activity.message_count, "patch", "patches") + " this week"
+        )
+    if needs_attention:
+        clauses.append(
+            _plural(len(needs_attention), "reviewed patch", "reviewed patches")
+            + " awaiting pickup"
+        )
+    lead = f"{label} on {inbox_name}"
+    if clauses:
+        description = f"{lead}: {', '.join(clauses)}."
+    else:
+        description = (
+            f"{lead}: Linux kernel subsystem dashboard with recent patches, "
+            "review queues and maintainers."
+        )
+    names = [
+        name
+        for name in (_listing_name_filter(r.name) for r in reviewers)
+        if name != "unknown sender"
+    ][:DESCRIPTION_REVIEWERS]
+    # The shared budget rule: whole names only, the head clipped if nothing fits.
+    return with_names(description, "Most active reviewers:", names)
+
+
 @bp_web.route("/<inbox_name>/subsystem/<path:name>/", strict_slashes=False)
 @bp_web.route("/<inbox_name>/subsystems/<path:name>/", strict_slashes=False)
 def subsystem_dashboard(inbox_name: str, name: str):
@@ -571,7 +632,13 @@ def subsystem_dashboard(inbox_name: str, name: str):
         lifecycle_status_by_id = lifecycle_status_for_articles(
             session, subsystem_ids, inbox.id
         )
-    return render_template(
+        activity = subsystem_activity_in_inbox(session, inbox, subsystem.name)
+    label = _subsystem_label_filter(subsystem.name)
+    description = _subsystem_description(
+        label, inbox.name, activity, needs_attention, reviewers
+    )
+    canonical_url = _site_base() + subsystem_path(inbox.name, name_lower)
+    body = render_template(
         "subsystem.html",
         inbox_name=inbox.name,
         current_inbox=inbox.name,
@@ -586,7 +653,7 @@ def subsystem_dashboard(inbox_name: str, name: str):
         # advertising these URLs in the per-inbox sitemap; a sitemap
         # <loc> whose page names a different canonical is exactly the
         # duplicate-URL signal `subsystem_path` exists to prevent.
-        canonical_url=_site_base() + subsystem_path(inbox.name, name_lower),
+        canonical_url=canonical_url,
         subsystem=subsystem,
         recent=recent,
         recent_limit=RECENT_POSTINGS_LIMIT,
@@ -598,4 +665,19 @@ def subsystem_dashboard(inbox_name: str, name: str):
         quiet=quiet,
         quiet_days=settings.subsystem_quiet_days,
         lifecycle_status_by_id=lifecycle_status_by_id,
+        subsystem_description=description,
+        page_json_ld=_json_ld_subsystem(
+            canonical_url,
+            f"{label} on {inbox.name}",
+            description,
+            activity.last_activity if activity is not None else None,
+        ),
     )
+    # Body digest, as on maintainer profiles (CONTEXT.md "What the page ETags
+    # version"): every section is a cache read or a small live read, so the
+    # rendered bytes are the cheapest complete list of inputs. Data, the
+    # allowlist, render caps and the site base all reach the tag through the
+    # body, and a section cache whose row expires changes the body and the
+    # tag together, which is the "keyed by the ETag content" rule by
+    # construction. A 304 saves the transfer, not the reads.
+    return _body_digest_response(body)

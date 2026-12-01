@@ -16,7 +16,8 @@ infrastructure module:
   `ReviewEntry` dataclasses.
 - `activity`: the cross-inbox "most active subsystems"
   aggregations (`most_active_subsystems_in_inbox`,
-  `most_active_subsystems_global`, and the `_full` cached
+  `most_active_subsystems_global`, `subsystem_activity_in_inbox`,
+  and the `_full` cached
   payload helpers they slice).
 - `triage`: per-subsystem queue helpers
   (`needs_attention_patches_in_subsystem`,
@@ -44,6 +45,7 @@ from mimir.subsystems_dashboard.activity import (
     SubsystemActivity,
     most_active_subsystems_global,
     most_active_subsystems_in_inbox,
+    subsystem_activity_in_inbox,
 )
 from mimir.subsystems_dashboard.reads import (
     active_threads_in_subsystem,
@@ -79,4 +81,5 @@ __all__ = [
     "needs_attention_patches_in_subsystem",
     "quiet_patches_in_subsystem",
     "recent_postings_in_subsystem",
+    "subsystem_activity_in_inbox",
 ]

@@ -5,7 +5,7 @@
 {% from "_breadcrumb.html" import breadcrumb %}
 {% set crumbs = [(inbox_name, '/' ~ inbox_name ~ '/'), ('subsystems', inbox_name|subsystem_index_url), (subsystem.name|subsystem_label, none)] %}
 {% block title %}{{ subsystem.name|subsystem_label }} | {{ inbox_name }} | {{ site_name }}{% endblock %}
-{% block meta_description %}MAINTAINERS subsystem dashboard for {{ subsystem.name|subsystem_label }} on {{ inbox_name }}: recent patches and maintainer ownership.{% endblock %}
+{% block meta_description %}{{ subsystem_description }}{% endblock %}
 {% block content %}
 {% macro patch_link(p, label=none) -%}
 {% if p.date and p.inbox_name %}<a href="{{ msg_path(p.article_id, p.date, p.inbox_name) }}">{{ label or p.subject|clean_subject or '(no subject)' }}</a>{% else %}<span>{{ label or p.subject|clean_subject or '(no subject)' }}</span>{% endif %}

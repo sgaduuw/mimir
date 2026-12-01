@@ -117,6 +117,25 @@ def most_active_subsystems_in_inbox(
     return (full or [])[:limit]
 
 
+def subsystem_activity_in_inbox(
+    session: Session, inbox: Inbox, name: str
+) -> SubsystemActivity | None:
+    """The cached 7-day row the per-inbox sitemap dates `name`'s dashboard
+    by, or None when the row is cold or the subsystem was quiet.
+
+    The sitemap walks the same payload in order and keeps the first entry
+    per lowercased URL, so the first case-insensitive match here is the
+    row behind that `<lastmod>`. Cache-only: never computed on a request.
+    """
+    name_lower = name.lower()
+    for activity in most_active_subsystems_in_inbox(
+        session, inbox, days=7, limit=None, compute_on_miss=False
+    ):
+        if activity.name.lower() == name_lower:
+            return activity
+    return None
+
+
 def _most_active_subsystems_in_inbox_full(
     session: Session,
     inbox: Inbox,
