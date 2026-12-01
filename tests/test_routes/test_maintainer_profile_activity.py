@@ -97,7 +97,7 @@ def test_warmed_profile_renders_postings_reviews_and_dates(
     assert payload["mainEntity"]["knowsAbout"] == ["feed owner"]
     assert "email" not in payload["mainEntity"]
     description = dom.find("meta", name="description").attrs["content"]
-    counts = re.search(r"\b(\d+) messages and (\d+) review trailers", description)
+    counts = re.search(r"\b(\d+) messages? and (\d+) review trailers?", description)
     assert counts and counts.groups() == ("1", "2")
     assert len(description) <= 160
 

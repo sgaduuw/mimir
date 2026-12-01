@@ -28,6 +28,7 @@ from mimir.maintainer_recent import (
     cached_recent,
     last_activity,
 )
+from mimir.seo.descriptions import DESCRIPTION_MAX, _clip, plural
 from mimir.web._blueprint import bp_web
 from mimir.web.filters import _listing_name_filter, _subsystem_label_filter
 from mimir.web.urls import _site_base
@@ -71,8 +72,8 @@ def _description(profile, labels, recent, review_inboxes) -> str:
     if recent is not None:
         lead = f"{safe_name}: " if safe_name != "unknown sender" else ""
         description = (
-            f"{lead}{recent['message_count']} messages and "
-            f"{recent['review_count']} review trailers in the last "
+            f"{lead}{plural(recent['message_count'], 'message')} and "
+            f"{plural(recent['review_count'], 'review trailer')} in the last "
             f"{RECENT_WINDOW_DAYS} days."
         )
         if ownership:
@@ -83,11 +84,9 @@ def _description(profile, labels, recent, review_inboxes) -> str:
             description += f" of {ownership}"
         description += ". Recent messages and review activity"
         if review_inboxes:
-            description += f" across {len(review_inboxes)} mailing lists"
+            description += f" across {plural(len(review_inboxes), 'mailing list')}"
         description += "."
-    if len(description) > 160:
-        description = description[:157].rsplit(" ", 1)[0] + "..."
-    return description
+    return _clip(description, DESCRIPTION_MAX)
 
 
 @bp_web.route("/maintainers/<path:address>")
@@ -97,10 +96,13 @@ def maintainer_view(address: str):
     postings and review trailers over the last 30 days, their pull requests
     to Linus this cycle, and all-time review activity per inbox.
 
-    Every data section is cache-only; a cold one is omitted, never computed
-    on the request. The ETag is a digest of the rendered body (see
-    `CONTEXT.md` "What the page ETags version"), so it moves exactly when
-    the page does, whichever cache, rules version or env knob moved it.
+    Every data section but one is cache-only; a cold one is omitted, never
+    computed on the request. The exception is the co-maintainer list, one
+    indexed query over `subsystem_maintainers` computed on a miss and cached
+    with the rules version (`co_maintainers`). The ETag is a digest of the
+    rendered body (see `CONTEXT.md` "What the page ETags version"), so it
+    moves exactly when the page does, whichever cache, rules version or env
+    knob moved it.
 
     No 301 redirect for mixed-case input, matching the reviewer
     route's posture: the `<link rel="canonical">` in the template

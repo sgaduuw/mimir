@@ -14,6 +14,7 @@ from datetime import UTC, date, datetime, timedelta
 
 import click
 
+from mimir.archive_year import year_highlights
 from mimir.config import settings
 from mimir.dashboard import (
     FEED_ENTRY_LIMIT,
@@ -22,6 +23,7 @@ from mimir.dashboard import (
     daily_volume,
     latest_pull_requests,
     latest_stable_releases,
+    monthly_volume,
     recent_message_total,
     this_day_in_history,
 )
@@ -35,6 +37,7 @@ from mimir.maintainer_directory import warm_maintainer_review_counts
 from mimir.maintainer_recent import warm_maintainer_recent
 from mimir.models import Inbox, Subsystem
 from mimir.subsystems_dashboard import (
+    NEEDS_ATTENTION_LIMIT,
     REVIEWS_PER_PAGE_LIMIT,
     active_reviewers_in_subsystem,
     active_threads_in_subsystem,
@@ -167,6 +170,18 @@ def _build_slow_inbox_targets(
         (
             f"{inbox.name} this_day_in_history",
             lambda s, ib=inbox: this_day_in_history(s, ib, years_ago=5, limit=3),
+        ),
+        # The open year's archive page. Both rows expire hourly, and a
+        # cold highlights row costs seconds on lkml (archive_year's
+        # docstring), so without this the first visitor after each expiry
+        # pays for it on the request, as many times as requests overlap.
+        # Closed years are cached for a month and left to the request.
+        (
+            f"{inbox.name} year archive (current year)",
+            lambda s, ib=inbox, day=today: (
+                monthly_volume(s, ib, day.year),
+                year_highlights(s, ib, day.year, today=day),
+            ),
         ),
         # Per-inbox subsystem discoverability widget. One
         # warm target per inbox: the cache key is limit-less
@@ -404,7 +419,9 @@ def _per_subsystem_warm_call(
     # Triage queues (#209). Same arg shape as the route call site so
     # the cache key matches; keeping them here preserves what the slow
     # tier warmed pre-Option-A.
-    needs_attention_patches_in_subsystem(session, inbox, sub, limit=10)
+    needs_attention_patches_in_subsystem(
+        session, inbox, sub, limit=NEEDS_ATTENTION_LIMIT
+    )
     warmed.append(f"{inbox.name}/{sub.name} needs_attention_patches_in_subsystem")
     quiet_patches_in_subsystem(session, inbox, sub, limit=10)
     warmed.append(f"{inbox.name}/{sub.name} quiet_patches_in_subsystem")

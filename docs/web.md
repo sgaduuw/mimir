@@ -156,7 +156,8 @@ warm time. A Co-maintainers list links every other current `M:` address that
 shares a section (up to 24). When the pull requests to Linus are cached, the
 maintainer's own appear with their merged, waiting, rejected or unclear state.
 A quiet month shows empty states; a cold row leaves the sections out. Requests
-never compute any of it. The meta description leads with the 30-day totals.
+compute none of it except the co-maintainer list, one indexed query cached
+with the MAINTAINERS rules version. The meta description leads with the 30-day totals.
 Structured data names the subsystems as `knowsAbout` and dates the newest
 displayed posting or review as `dateModified`, the same date as the sitemap
 `<lastmod>`. It does not move when an item ages out of the window.

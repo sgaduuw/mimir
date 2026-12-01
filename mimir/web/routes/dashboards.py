@@ -6,7 +6,6 @@ load-more endpoint (`api_recent` in `api.py`) consume it; the latter
 imports it from here.
 """
 
-import hashlib
 from datetime import UTC, datetime, timedelta
 from urllib.parse import unquote
 
@@ -46,13 +45,20 @@ from mimir.seo import (
     _json_ld_index,
     _json_ld_subsystem,
 )
-from mimir.seo.descriptions import with_names
+from mimir.seo.descriptions import (
+    DESCRIPTION_MAX,
+    _clip,
+    description_subject,
+    plural,
+    with_names,
+)
 from mimir.subsystems import (
     is_addressable_subsystem_name,
     subsystem_index_path,
     subsystem_path,
 )
 from mimir.subsystems_dashboard import (
+    NEEDS_ATTENTION_LIMIT,
     active_reviewers_in_subsystem,
     active_threads_in_subsystem,
     daily_volume_in_subsystem,
@@ -73,7 +79,7 @@ from mimir.web.filters import (
     _clean_subject_filter,
     _listing_name_filter,
     _pull_label,
-    _redact_subject_addresses,
+    _redact_trailer_address,
     _relative_time,
     _release_label,
     _subsystem_label_filter,
@@ -81,7 +87,6 @@ from mimir.web.filters import (
 from mimir.web.routes.search import SEARCH_QUERY_MAX_LEN, SEARCH_QUERY_MIN_LEN
 from mimir.web.urls import (
     _get_inbox_or_404,
-    _not_modified,
     _site_base,
     _year_decade_groups,
 )
@@ -146,16 +151,13 @@ def _inbox_summaries(session: Session) -> list[dict]:
 def _body_digest_response(body: str) -> Response:
     """A 304 when the client holds this body's digest, else the body with it.
 
-    Shared by the inbox landing page and the subsystem dashboard, whose
-    validators are a digest of the rendered bytes (CONTEXT.md "What the page
-    ETags version").
+    The inbox landing page and the subsystem dashboard validate a digest of
+    the rendered bytes (CONTEXT.md "What the page ETags version"), the same
+    `add_etag` + `make_conditional` pair every other body-digest page uses.
     """
-    etag = hashlib.blake2s(body.encode(), digest_size=16).hexdigest()
-    if (cached := _not_modified(etag)) is not None:
-        return cached
     response = Response(body)
-    response.set_etag(etag)
-    return response
+    response.add_etag()
+    return response.make_conditional(request)
 
 
 def _busiest(inbox_summaries: list[dict]) -> list[dict]:
@@ -366,17 +368,9 @@ def inbox_dashboard(inbox_name: str):
     return _body_digest_response(body)
 
 
-# Google truncates snippets around here; the description is built to fit.
-DESCRIPTION_MAX_CHARS = 160
-
-
-def _fit(text: str, room: int) -> str:
-    return text if len(text) <= room else text[: max(room - 1, 0)].rstrip() + "\u2026"
-
-
 def _week_description(inbox_name: str, spark, active, pulls, stable) -> str | None:
     """What happened on the list in the last seven days, within
-    `DESCRIPTION_MAX_CHARS`, from data the page already renders: the
+    `DESCRIPTION_MAX`, from data the page already renders: the
     sparkline's last seven days, the top active thread, and the newer of
     the latest pull request and release announcement. None for a quiet
     week, so the template keeps its all-time sentence.
@@ -388,7 +382,7 @@ def _week_description(inbox_name: str, spark, active, pulls, stable) -> str | No
     week = sum(count for _, count in (spark.days[-7:] if spark else []))
     if not week:
         return None
-    head = f"{inbox_name} archive, last 7 days: {week:,} message{'' if week == 1 else 's'}."
+    head = f"{inbox_name} archive, last 7 days: {plural(week, 'message')}."
     # (lead, subject, tail): only the subject is shortened to fit.
     parts: list[tuple[str, str, str]] = []
     if active:
@@ -398,7 +392,7 @@ def _week_description(inbox_name: str, spark, active, pulls, stable) -> str | No
             (
                 " Busiest thread: ",
                 _clean_subject_filter(top.subject) or "(no subject)",
-                f" ({replies} repl{'y' if replies == 1 else 'ies'}).",
+                f" ({plural(replies, 'reply', 'replies')}).",
             )
         )
     candidates = [(a, "pull", _pull_label) for a in pulls[:1]] + [
@@ -411,15 +405,16 @@ def _week_description(inbox_name: str, spark, active, pulls, stable) -> str | No
             (f" Latest {kind}: ", label(_clean_subject_filter(article.subject)), ".")
         )
     parts = [
-        (lead, _redact_subject_addresses(subj), tail) for lead, subj, tail in parts
+        (lead, description_subject(subj, _redact_trailer_address), tail)
+        for lead, subj, tail in parts
     ]
-    room = DESCRIPTION_MAX_CHARS - len(head) - sum(len(p[0]) + len(p[2]) for p in parts)
+    room = DESCRIPTION_MAX - len(head) - sum(len(p[0]) + len(p[2]) for p in parts)
     # Share the room evenly, shortest subject first, so its slack goes to
     # the longer one.
     fitted = [subj for _, subj, _ in parts]
     order = sorted(range(len(parts)), key=lambda i: len(fitted[i]))
     for n, i in enumerate(order):
-        fitted[i] = _fit(fitted[i], room // (len(order) - n))
+        fitted[i] = _clip(fitted[i], room // (len(order) - n))
         room -= len(fitted[i])
     return head + "".join(
         lead + subj + tail for (lead, _, tail), subj in zip(parts, fitted, strict=True)
@@ -490,10 +485,6 @@ def subsystem_index(inbox_name: str):
 DESCRIPTION_REVIEWERS = 3
 
 
-def _plural(count: int, singular: str, plural: str) -> str:
-    return f"{count} {singular if count == 1 else plural}"
-
-
 def _subsystem_description(
     label: str, inbox_name: str, activity, needs_attention, reviewers
 ) -> str:
@@ -505,13 +496,17 @@ def _subsystem_description(
     clauses = []
     if activity is not None:
         clauses.append(
-            _plural(activity.message_count, "patch", "patches") + " this week"
+            plural(activity.message_count, "patch", "patches") + " this week"
         )
     if needs_attention:
-        clauses.append(
-            _plural(len(needs_attention), "reviewed patch", "reviewed patches")
-            + " awaiting pickup"
+        # The queue reads at most NEEDS_ATTENTION_LIMIT rows, so a full one
+        # is a lower bound, not the number waiting.
+        waiting = (
+            f"{NEEDS_ATTENTION_LIMIT}+ reviewed patches"
+            if len(needs_attention) >= NEEDS_ATTENTION_LIMIT
+            else plural(len(needs_attention), "reviewed patch", "reviewed patches")
         )
+        clauses.append(f"{waiting} awaiting pickup")
     lead = f"{label} on {inbox_name}"
     if clauses:
         description = f"{lead}: {', '.join(clauses)}."
@@ -613,7 +608,7 @@ def subsystem_dashboard(inbox_name: str, name: str):
             session,
             inbox,
             subsystem,
-            limit=10,
+            limit=NEEDS_ATTENTION_LIMIT,
         )
         quiet = quiet_patches_in_subsystem(
             session,

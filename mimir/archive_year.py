@@ -26,9 +26,12 @@ from mimir.datetime_utils import coerce_dt
 from mimir.mailmap import rules_version
 from mimir.models import Inbox
 from mimir.subsystems import CATCH_ALL_SUBSYSTEM, _rules_index
-from mimir.threading import articles_in_inbox_from
+from mimir.threading import articles_in_inbox_from, unmaterialised_roots
 
 YEAR_TOP_THREADS = 10
+# Candidates read past the cap, so dropping an unmaterialised thread
+# (below) still leaves a full list in the usual case.
+_THREAD_CANDIDATES = 2 * YEAR_TOP_THREADS
 YEAR_TOP_SUBSYSTEMS = 10
 # A closed year can still gain a late-ingested message or a backfilled
 # path, but rarely; a month bounds how long such a correction waits.
@@ -98,8 +101,11 @@ def _bounds(year: int) -> dict:
 
 def _busiest_threads(session: Session, inbox: Inbox, year: int, date_first: bool):
     # A thread needs two messages in the year to be "busy"; that also
-    # means its root has replies, so its thread page exists. Rows whose
-    # root is not yet materialised are left out rather than guessed.
+    # means its root has replies, so its thread page exists. The count
+    # reads `thread_root_id`, so a thread with unrooted members would be
+    # undercounted and linked to a /t page that does not hold them;
+    # `unmaterialised_roots` is the one predicate for that, and such a
+    # thread is left out, as every other thread surface leaves it.
     rows = session.execute(
         text(
             f"""
@@ -120,12 +126,14 @@ def _busiest_threads(session: Session, inbox: Inbox, year: int, date_first: bool
             ORDER BY t.n DESC, t.root_id
             """
         ),
-        {"inbox_id": inbox.id, "limit": YEAR_TOP_THREADS, **_bounds(year)},
+        {"inbox_id": inbox.id, "limit": _THREAD_CANDIDATES, **_bounds(year)},
     ).all()
+    stale = unmaterialised_roots(session, inbox.id, [r.id for r in rows])
     return [
         YearThread(r.id, r.message_id, r.subject, coerce_dt(r.root_date), r.n)
         for r in rows
-    ]
+        if r.id not in stale
+    ][:YEAR_TOP_THREADS]
 
 
 def _busiest_subsystems(session: Session, inbox: Inbox, year: int, date_first: bool):
