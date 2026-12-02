@@ -14,8 +14,9 @@ from mimir.models import Mailmap, MainlineState
 
 
 def rules_version(session: Session) -> str:
-    """The id of the MAINTAINERS blob (plus `:<mailmap blob id>`) at the
-    last load. It moves in the same transaction as the pairs, so a cache
+    """The rules key (`mainline.compose_rules_key`: the MAINTAINERS and
+    `.mailmap` blob ids, the local mailmap lines and the parser revision)
+    at the last load. It moves in the same transaction as the pairs, so a cache
     key carrying it cannot outlive the mapping it was computed from."""
     return (
         session.scalar(

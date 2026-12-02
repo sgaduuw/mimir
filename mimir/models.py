@@ -520,8 +520,9 @@ class MainlineState(Base):
     Two independent cursors:
     - `last_commit_sha`, the git object id of the MAINTAINERS BLOB at
       the last load, plus `:<mailmap blob id>` when the tree has a
-      `.mailmap` and `:<blob id of mainline.LOCAL_MAILMAP>` when that
-      is non-empty. Lets `update-mainline` skip the parse step, and
+      `.mailmap`, `:<blob id of mainline.LOCAL_MAILMAP>` when that is
+      non-empty, and `:p<maintainers.PARSER_REVISION>` (built by
+      `mainline.compose_rules_key`). Lets `update-mainline` skip the parse step, and
       the ~15k-row replace it drives, unless one input's CONTENT
       changed. A `.mailmap`-only change therefore reruns the replace
       and rotates the message-page ETags. It held the tree HEAD until 2026-07-29, which meant

@@ -686,8 +686,8 @@ def _submit_last_walked_at(
 
 
 def _rules_cursor_content(stored: str | None) -> str | None:
-    """The content half of a stored rules cursor: the MAINTAINERS blob
-    id, plus `:<mailmap-blob-id>` when the tree has a `.mailmap`.
+    """The content half of a stored rules cursor: the rules key
+    `compose_rules_key` builds from the load's inputs.
 
     The cursor is `<content>` normally and `<content>.<generation>`
     after a forced rebuild (see `_next_rules_cursor`). The reparse gate
@@ -845,8 +845,9 @@ LOCAL_MAILMAP = (
 def compose_rules_key(maintainers_id: str, mailmap_id: str | None = None) -> str:
     """The rules version for these input blob ids: MAINTAINERS, then
     the tree's `.mailmap` when it has one, then `LOCAL_MAILMAP` when it
-    is non-empty. One function, so the loader's gate and anything that
-    seeds or expects a cursor build the same string."""
+    is non-empty, then the MAINTAINERS parser revision. One function, so
+    the loader's gate and anything that seeds or expects a cursor build
+    the same string."""
     parts = [maintainers_id]
     if mailmap_id is not None:
         parts.append(mailmap_id)
@@ -855,6 +856,9 @@ def compose_rules_key(maintainers_id: str, mailmap_id: str | None = None) -> str
     # carry. A git blob id, like the other two.
     if LOCAL_MAILMAP:
         parts.append(Blob.from_string(LOCAL_MAILMAP).id.decode("ascii"))
+    # The parser is an input too: a fix to it changes the rows one blob
+    # yields, so it must reload them and move the version like a new blob.
+    parts.append(f"p{maintainers.PARSER_REVISION}")
     return ":".join(parts)
 
 
