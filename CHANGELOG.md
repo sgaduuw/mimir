@@ -11,6 +11,10 @@ changes, not internal refactors. Categories: **Added**,
 
 ## [Unreleased]
 
+### Fixed
+
+- On a thread page, a superseded revision's status line (`Superseded by vN ... [go to vN]`) now links vN's thread page, the same link the revisions fold gives it, instead of vN's message page. The same holds for the per-message details a thread page loads. Message pages keep the message-page link.
+
 ## [5.13.1], 2026-12-01
 
 ### Fixed

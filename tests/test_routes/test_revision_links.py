@@ -437,3 +437,37 @@ def test_fragment_from_thread_stays_uncached_and_unindexed(client, tmp_path, cap
     assert r.headers["Cache-Control"] == "no-store"
     assert r.headers["X-Robots-Tag"] == "noindex"
     assert "ETag" not in r.headers
+
+
+_GO_TO = re.compile(r'<a href="([^"]+)">\[go to v2\]</a>')
+
+
+def test_status_line_links_the_newer_revision_like_the_fold(client, tmp_path, cap2):
+    """A superseded revision's `[go to vN]` on a thread view is the href the
+    revisions fold gives vN (its thread page), not vN's message page; on the
+    message page it stays the message-page link."""
+    _seed_two_versions(tmp_path, 3)
+    c1, c2, q1, p1 = _ids("c1@x", "c@x", "q1@x", "p1@x")
+    v1 = _v1_thread_path(c1)(1)
+    v2 = _v1_thread_path(c2)
+
+    def links(url):
+        body = client.get(url).get_data(as_text=True)
+        return _GO_TO.findall(body), re.findall(
+            r'<a class="rev-label" href="([^"]+)"', body
+        )
+
+    # v1's root: superseded by the v2 cover, the root of its own thread.
+    go_to, fold = links(v1)
+    assert go_to == [f"{v2(1)}#m{c2}"]
+    assert go_to[0] in fold
+
+    # The fragment `/t` emits for v1 patch 1: superseded by v2 patch 1,
+    # which is on page 1 of v2's thread at two per page.
+    go_to, fold = links(_emitted_fragment_url(client, v1, q1))
+    assert go_to == [f"{v2(1)}#m{p1}"]
+    assert go_to[0] in fold
+
+    # Without `context=thread` it stays v2 patch 1's message page.
+    go_to, _ = links(f"/api/alpha/metadata/{q1}")
+    assert go_to == [f"/alpha/2024/01/{p1}"]
