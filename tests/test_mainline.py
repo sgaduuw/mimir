@@ -2641,3 +2641,34 @@ def test_the_local_mailmap_supplements_the_kernel_one(seeded_db, tmp_path, monke
     )
     assert _mailmap_rows()["typo@example.org"] == "local@kernel.org"
     assert cursor() != first, "the rules version did not move"
+
+
+def test_a_parser_revision_alone_reloads_the_rules(seeded_db, tmp_path, monkeypatch):
+    """A parser fix changes the rows an unchanged MAINTAINERS blob yields,
+    so the deploy carrying it must reload them and move the rules version
+    without an operator's forced reparse."""
+    from mimir import maintainers
+    from mimir.extensions import SessionLocal
+    from mimir.mainline import load_maintainers
+    from mimir.models import MainlineState
+
+    def cursor():
+        with SessionLocal() as s:
+            return s.scalar(
+                select(MainlineState.last_commit_sha).where(
+                    MainlineState.tree_name == "linus"
+                )
+            )
+
+    path = tmp_path / "tree.git"
+    repo = _bare_repo(path)
+    _commit_maintainers(repo, b"A\nM:\tx <x@example.org>\nF:\tfs/a/\n", ts=1700000000)
+    repo.close()
+
+    assert load_maintainers(path, tree_name="linus")[0]
+    first = cursor()
+    assert not load_maintainers(path, tree_name="linus")[0]  # unchanged: no reload
+
+    monkeypatch.setattr(maintainers, "PARSER_REVISION", "next", raising=False)
+    assert load_maintainers(path, tree_name="linus")[0]
+    assert cursor() != first

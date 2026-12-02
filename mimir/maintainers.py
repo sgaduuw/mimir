@@ -79,6 +79,15 @@ PREAMBLE_TERMINATOR = "Description of section entries:"
 # wants them.
 _KNOWN_TAGS = frozenset({"M", "R", "L", "S", "F", "X"})
 
+# Bump when a parser change alters the rows a MAINTAINERS blob yields.
+# It is part of the rules version (`mainline.compose_rules_key`), so a
+# deploy reloads the rows on the next tick and moves every cache key and
+# ETag that carries the version, with no forced reparse. Keep it an
+# integer: a "." would be read as the forced-rebuild generation separator
+# (`mainline._rules_cursor_content`), the stored key would never match,
+# and every tick would reload. 2: unquote names.
+PARSER_REVISION = "2"
+
 
 def _split_addr(raw: str) -> tuple[str, str] | None:
     """Split `Foo Bar <foo@bar.example>` → `('Foo Bar', 'foo@bar.example')`.
@@ -107,6 +116,10 @@ def _split_addr(raw: str) -> tuple[str, str] | None:
         paren_open = name.rfind("(")
         if paren_open > 0:
             name = name[:paren_open].strip()
+    # RFC 5322 quoting, `"David S. Miller" <davem@...>`: the quotes are
+    # syntax, not part of the name, and showed literally on profiles.
+    if len(name) >= 2 and name[0] == name[-1] == '"':
+        name = name[1:-1].strip()
     if not address:
         return None
     return name, address

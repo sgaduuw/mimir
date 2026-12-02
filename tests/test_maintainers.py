@@ -233,3 +233,21 @@ def test_split_addr_handles_bare_address():
 
 def test_split_addr_rejects_no_angle_brackets():
     assert _split_addr("not an address") is None
+
+
+def test_split_addr_unquotes_a_quoted_display_name():
+    """`"David S. Miller" <davem@...>`: the quotes are RFC 5322 syntax and
+    used to show literally on maintainer profiles. Inner quotes
+    and apostrophes stay, and a name that is only quoted at one end is
+    left alone."""
+    assert _split_addr('"David S. Miller" <davem@davemloft.net>') == (
+        "David S. Miller",
+        "davem@davemloft.net",
+    )
+    assert _split_addr('"Theodore Ts\'o" <tytso@mit.edu>') == (
+        "Theodore Ts'o",
+        "tytso@mit.edu",
+    )
+    assert _split_addr('"Foo Bar" (QUALIFIER) <foo@bar>') == ("Foo Bar", "foo@bar")
+    assert _split_addr('Foo "Bar <foo@bar>') == ('Foo "Bar', "foo@bar")
+    assert _split_addr('"" <foo@bar>') == ("", "foo@bar")
