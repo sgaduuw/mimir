@@ -149,8 +149,9 @@ def test_superseded_links_the_newer_revision(client, tmp_path):
     seeded = _make(tmp_path, "superseded")
     html = client.get(seeded["p@x"][1] + "/t").get_data(as_text=True)
     _, link = _status(html)
-    assert link == seeded["v2@x"][1]
-    assert client.get(link).status_code == 200
+    # On a thread page the link is v2's thread page, as the fold gives it.
+    assert link == f"{seeded['v2@x'][1]}/t#m{seeded['v2@x'][0]}"
+    assert client.get(link.partition("#")[0]).status_code == 200
 
 
 def test_tied_trees_name_the_same_tree_on_pill_and_line(client, tmp_path):
@@ -289,8 +290,13 @@ def test_pill_timeline_and_link_name_the_slot_winner(client, tmp_path, copies, w
     html = client.get(seeded["p@x"][1] + "/t").get_data(as_text=True)
     sentence, link = _status(html)
     assert sentence == f"Superseded by v2 (posted 2024-01-{won.date.day:02d})."
-    assert link == v2.url
-    assert link.endswith(f"/{ids[winner]}"), link
+    # The fold's v2 href: the winner's thread page where it has a ranked
+    # thread, its message page (`v2.url`) where it has none.
+    (fold_v2,) = re.findall(
+        r'<a class="rev-label" href="([^"]+)" title="go to v2"', html
+    )
+    assert link == fold_v2
+    assert link.partition("#")[0].removesuffix("/t") == v2.url, link
 
 
 def test_a_new_repost_of_the_slot_moves_the_etag_not_the_pick(client, tmp_path):
@@ -305,7 +311,7 @@ def test_a_new_repost_of_the_slot_moves_the_etag_not_the_pick(client, tmp_path):
     assert after.headers["ETag"] != before.headers["ETag"]
     assert _status(after.get_data(as_text=True)) == (
         "Superseded by v2 (posted 2024-01-08).",
-        seeded["v2@x"][1],
+        f"{seeded['v2@x'][1]}/t#m{seeded['v2@x'][0]}",
     )
 
 
