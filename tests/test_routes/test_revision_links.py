@@ -444,8 +444,9 @@ _GO_TO = re.compile(r'<a href="([^"]+)">\[go to v2\]</a>')
 
 def test_status_line_links_the_newer_revision_like_the_fold(client, tmp_path, cap2):
     """A superseded revision's `[go to vN]` on a thread view is the href the
-    revisions fold gives vN (its thread page), not vN's message page; on the
-    message page it stays the message-page link."""
+    revisions fold gives vN (its thread page), not vN's message page; in the
+    message details loaded outside a thread view it stays the message-page
+    link."""
     _seed_two_versions(tmp_path, 3)
     c1, c2, q1, p1 = _ids("c1@x", "c@x", "q1@x", "p1@x")
     v1 = _v1_thread_path(c1)(1)

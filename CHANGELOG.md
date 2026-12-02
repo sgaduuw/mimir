@@ -11,9 +11,11 @@ changes, not internal refactors. Categories: **Added**,
 
 ## [Unreleased]
 
+## [5.13.2], 2026-12-02
+
 ### Fixed
 
-- On a thread page, a superseded revision's status line (`Superseded by vN ... [go to vN]`) now links vN's thread page, the same link the revisions fold gives it, instead of vN's message page. The same holds for the per-message details a thread page loads. Message pages keep the message-page link.
+- On a thread page, a superseded revision's status line (`Superseded by vN ... [go to vN]`) now links vN's thread page, the same link the revisions fold gives it, instead of vN's message page. The same holds for the per-message details a thread page loads. Message details loaded outside a thread view keep the message-page link.
 
 ## [5.13.1], 2026-12-01
 
@@ -7026,7 +7028,7 @@ indexer line (post-rewrite from the early NNTP/mongo prototype).
 - `git clone` argv hardened against manifest-driven injection.
 - Pinned CDN assets with SRI hashes.
 
-[Unreleased]: https://github.com/sgaduuw/mimir/compare/v5.13.1...HEAD
+[Unreleased]: https://github.com/sgaduuw/mimir/compare/v5.13.2...HEAD
 [3.11.1]: https://github.com/sgaduuw/mimir/releases/tag/v3.11.1
 [3.11.0]: https://github.com/sgaduuw/mimir/releases/tag/v3.11.0
 [3.10.1]: https://github.com/sgaduuw/mimir/releases/tag/v3.10.1
