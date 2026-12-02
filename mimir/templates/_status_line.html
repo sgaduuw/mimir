@@ -10,13 +10,15 @@
 {#- The copy the pill named: its article id, among the timeline's patches
     and re-posts. Without one (a row cached before the id existed) the last
     entry of that version, which is the slot's patch. #}
-{%- set _target = namespace(url="") %}
+{#- On a thread view `revision_hrefs` sends it to the newer revision's
+    thread page, the same href the revisions fold gives it. #}
+{%- set _target = namespace(id=none, url="") %}
 {%- for _e in patch_state.series %}
-{%- if _e.article_id == lifecycle_status.superseded_by_id %}{% set _target.url = _e.url %}{% endif %}
-{%- for _r in _e.reposts if _r.article_id == lifecycle_status.superseded_by_id %}{% set _target.url = _r.url %}{% endfor %}
+{%- if _e.article_id == lifecycle_status.superseded_by_id %}{% set _target.id = _e.article_id %}{% set _target.url = _e.url %}{% endif %}
+{%- for _r in _e.reposts if _r.article_id == lifecycle_status.superseded_by_id %}{% set _target.id = _r.article_id %}{% set _target.url = _r.url %}{% endfor %}
 {%- endfor %}
 {%- set _newer = patch_state.series|selectattr("version", "equalto", lifecycle_status.superseded_by_version)|list|last %}
-{%- if not _target.url and _newer %}{% set _target.url = _newer.url %}{% endif %}
-{%- if _target.url %} <a href="{{ _target.url }}">[go to {{ lifecycle_status.superseded_by_version }}]</a>{% endif %}
+{%- if not _target.url and _newer %}{% set _target.id = _newer.article_id %}{% set _target.url = _newer.url %}{% endif %}
+{%- if _target.url %} <a href="{{ (revision_hrefs or {}).get(_target.id, _target.url) }}">[go to {{ lifecycle_status.superseded_by_version }}]</a>{% endif %}
 {%- endif %}</small></p>
 {%- endif %}
