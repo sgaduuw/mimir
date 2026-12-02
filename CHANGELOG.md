@@ -11,6 +11,10 @@ changes, not internal refactors. Categories: **Added**,
 
 ## [Unreleased]
 
+### Fixed
+
+- Maintainer names written in quotes in MAINTAINERS (`"David S. Miller" <davem@davemloft.net>`, 83 `M:` and `R:` lines in the current file) no longer show the quotes in maintainer profile headings and page titles, the co-maintainer list, the thread page's maintainer card or structured data. The MAINTAINERS parser revision is now part of the rules version, so the first MAINTAINERS check after the upgrade reloads the rows by itself, with no forced reparse; like a MAINTAINERS change, that moves the rules version once, so cached counts and message-page ETags keyed by it refresh.
+
 ## [5.13.2], 2026-12-02
 
 ### Fixed
