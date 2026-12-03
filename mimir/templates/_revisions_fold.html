@@ -6,7 +6,11 @@
    on the first version, nor on a resend). The same version posted
    again is listed under its entry as a re-post. The links are the
    diff pages' own canonical URLs (#844, `patch_series.adjacent_versions`).
-   A caller sets `revisions_open` to render it unfolded, and
+   Each link has an `aria-label` that stands alone (#1306): a screen
+   reader listing links would otherwise hear N identical "[diff against
+   previous]" and bare "v3" names. Each label starts with the visible
+   words, so a speech user can say what they see (WCAG 2.5.3). A caller sets `revisions_open` to
+   render it unfolded, and
    `revision_hrefs` (article id -> link) to send a revision somewhere
    other than its message page: the thread page links each to the thread
    page that holds it.
@@ -23,15 +27,15 @@
         <span class="rev-label">{{ entry.version }}</span>
         <span class="rev-current-marker">current</span>
         {%- else %}
-        <a class="rev-label" href="{{ (revision_hrefs or {}).get(entry.article_id, entry.url) }}" title="go to {{ entry.version }}">{{ entry.version }}</a>
+        <a class="rev-label" href="{{ (revision_hrefs or {}).get(entry.article_id, entry.url) }}" title="go to {{ entry.version }}" aria-label="Go to revision {{ entry.version }}">{{ entry.version }}</a>
         {%- endif %}
         {%- if entry.diff_url %}
-        <a href="{{ entry.diff_url }}" title="show what changed in {{ entry.version }} since the previous revision">[diff against previous]</a>
+        <a href="{{ entry.diff_url }}" title="show what changed in {{ entry.version }} since the previous revision" aria-label="Diff against previous for {{ entry.version }}">[diff against previous]</a>
         {%- endif %}
         {%- for repost in entry.reposts %}
         <span class="rev-repost">re-posted <time datetime="{{ repost.date.isoformat() if repost.date else '' }}">{{ repost.date.strftime('%Y-%m-%d') if repost.date else '?' }}</time>
           {%- if repost.is_current %} <span class="rev-current-marker">current</span>
-          {%- else %} <a href="{{ (revision_hrefs or {}).get(repost.article_id, repost.url) }}">go to this post</a>{% endif %}</span>
+          {%- else %} <a href="{{ (revision_hrefs or {}).get(repost.article_id, repost.url) }}" aria-label="Go to this post: re-post of {{ entry.version }} from {{ repost.date.strftime('%Y-%m-%d') if repost.date else 'an unknown date' }}">go to this post</a>{% endif %}</span>
         {%- endfor %}
       </li>
       {%- endfor %}

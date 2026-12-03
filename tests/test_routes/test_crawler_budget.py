@@ -705,6 +705,11 @@ def test_marker_and_default_pct_settings(monkeypatch):
         "curl",
         "wget",
         "python-requests",
+        "undici",
+        "node-fetch",
+        "axios",
+        "go-http-client",
+        "okhttp",
         "lightpanda",
         "search",
         "crawl",
@@ -1411,3 +1416,39 @@ def test_safe_marker_suffix_cannot_emit_reserved_key(
     _install(monkeypatch, gate)
     assert _get(client, "/", ua).status_code == 200
     assert _get(client, "/", ua).status_code == 429
+
+
+@pytest.mark.parametrize(
+    ("ua", "key"),
+    [
+        # Node's fetch sends no version: 45k requests in one loop (#1303).
+        ("undici", "undici"),
+        ("  Undici ", "undici"),
+        ("node-fetch/1.0 (+https://github.com/bitinn/node-fetch)", "node-fetch"),
+        ("node-fetch/2.6.7", "node-fetch"),
+        ("node-fetch", "node-fetch"),
+        ("axios/1.7.2", "axios"),
+        ("Go-http-client/1.1", "go-http-client"),
+        ("Go-http-client/2.0", "go-http-client"),
+        ("okhttp/4.12.0", "okhttp"),
+        # A bare marker counts for the older markers too.
+        ("curl", "curl"),
+    ],
+)
+def test_default_http_library_user_agents_are_crawlers(ua, key):
+    assert _gate(Clock()).crawler_key(ua) == key
+
+
+@pytest.mark.parametrize(
+    "ua",
+    [
+        DESKTOP_CHROME,
+        BROWSER,
+        CUBOT_BROWSER,
+        # A marker inside a longer bare UA is not a bare marker.
+        "undici-based-reader",
+        "my undici app",
+    ],
+)
+def test_browsers_and_longer_names_are_not_bare_markers(ua):
+    assert _gate(Clock()).crawler_key(ua) is None
