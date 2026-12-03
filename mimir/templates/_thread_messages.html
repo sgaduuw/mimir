@@ -44,7 +44,11 @@
   {% endif %}
   <details class="thread-message-details" hx-get="{{ url_for('web.api_message_metadata', inbox_name=inbox_name, article_id=node.id, context='thread') }}" hx-trigger="toggle once" hx-target="find .message-details-content" hx-swap="innerHTML">
     <summary>Message details and related content</summary>
-    <div class="message-details-content"><a href="{{ url_for('web.api_message_metadata', inbox_name=inbox_name, article_id=node.id, context='thread') }}">Open message details and related content</a></div>
+    {#- Without JavaScript the message page carries the same details. Never
+        an href to /api/: a crawlable link to a fragment is how readers ended
+        up on bare fragments from search results (#1302). A dateless message
+        has no message page, so it gets no fallback link. #}
+    <div class="message-details-content">{% if node.date %}<a href="{{ url }}">Open message details and related content</a>{% endif %}</div>
   </details>
   {% if parsed and parsed.body %}
   {# Message-ID linkification and the parent-quote jump link are both
