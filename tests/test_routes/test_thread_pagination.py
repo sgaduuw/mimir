@@ -32,6 +32,13 @@ def _canonical(html):
     return m.group(1) if m else None
 
 
+def _destination_of(html: str) -> str | None:
+    """Where a message page consolidates. A message its thread page holds is
+    noindex and prints no canonical (#1310); `og:url` carries the same value."""
+    m = re.search(r'<meta property="og:url" content="([^"]+)"', html)
+    return m.group(1) if m else None
+
+
 def _rendered(html):
     return [int(m) for m in re.findall(r'class="thread-message" id="m(\d+)"', html)]
 
@@ -104,7 +111,7 @@ def test_pages_partition_the_thread_and_canonicals_point_at_them(
 
     for art_id, page_url in pages.items():
         _, msg_url = next(v for v in seeded.values() if v[0] == art_id)
-        canonical = _canonical(client.get(msg_url).get_data(as_text=True))
+        canonical = _destination_of(client.get(msg_url).get_data(as_text=True))
         assert canonical is not None, f"{msg_url} emitted no canonical"
         if canonical.endswith(msg_url):
             continue  # self-canonical: claims nothing about a page
@@ -144,7 +151,7 @@ def test_consolidation_actually_happens_when_the_thread_is_healthy(
     consolidated = 0
     for art_id, page_url in pages.items():
         _, msg_url = next(v for v in seeded.values() if v[0] == art_id)
-        canonical = _canonical(client.get(msg_url).get_data(as_text=True))
+        canonical = _destination_of(client.get(msg_url).get_data(as_text=True))
         if canonical and not canonical.endswith(msg_url):
             assert canonical.endswith(page_url)
             consolidated += 1
@@ -317,7 +324,7 @@ def test_pages_partition_the_thread_across_date_shapes(
     asserted = 0
     for art_id, page_url in pages.items():
         _, msg_url = next(v for v in seeded.values() if v[0] == art_id)
-        canonical = _canonical(client.get(msg_url).get_data(as_text=True))
+        canonical = _destination_of(client.get(msg_url).get_data(as_text=True))
         if canonical is None or canonical.endswith(msg_url):
             continue
         asserted += 1
@@ -368,7 +375,7 @@ def test_cross_posted_thread_ranks_pages_per_inbox(client, tmp_path, monkeypatch
     )
     for art_id, page_url in pages.items():
         _, msg_url = next(v for v in seeded.values() if v[0] == art_id)
-        canonical = _canonical(client.get(msg_url).get_data(as_text=True))
+        canonical = _destination_of(client.get(msg_url).get_data(as_text=True))
         assert canonical is not None
         target = canonical.replace("http://localhost", "")
         assert client.get(target).status_code == 200, (
@@ -548,7 +555,7 @@ def test_a_date_tie_across_a_page_boundary_does_not_drift(
     )
     for art_id in tied:
         _, msg_url = next(v for v in seeded.values() if v[0] == art_id)
-        canonical = _canonical(client.get(msg_url).get_data(as_text=True))
+        canonical = _destination_of(client.get(msg_url).get_data(as_text=True))
         assert canonical is not None and canonical.endswith(pages[art_id]), (
             f"tied article {art_id} renders on {pages[art_id]} but "
             f"canonicalises to {canonical}"
@@ -690,7 +697,7 @@ def test_a_reply_in_an_unrankable_thread_redirects_to_the_bare_thread_url(
         "the reply is unreachable by following the next-links"
     )
     _, msg_url = seeded["m6"]
-    canonical = _canonical(client.get(msg_url).get_data(as_text=True))
+    canonical = _destination_of(client.get(msg_url).get_data(as_text=True))
     assert canonical is not None and canonical.endswith(msg_url), (
         f"an unrankable thread's reply claimed page {canonical}"
     )

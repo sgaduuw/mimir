@@ -64,9 +64,9 @@ def test_hyphen_alias_reaches_the_existing_acceptor(client, alternate_article, t
     followed = client.get(target)
     assert followed.status_code == 200
     assert "alternate redirect target" in followed.get_data(as_text=True)
-    canonical = parse(followed.get_data(as_text=True)).find("link", rel="canonical")
+    canonical = parse(followed.get_data(as_text=True)).find("meta", property="og:url")
     # Message pages still consolidate to their containing thread.
-    assert urlsplit(canonical.attrs["href"]).path == thread_page_url(
+    assert urlsplit(canonical.attrs["content"]).path == thread_page_url(
         article_id, article_date, inbox
     )
 
@@ -273,11 +273,11 @@ def test_linked_crosspost_alias_preserves_the_slash_acceptor(
     assert "alternate redirect target" in response.get_data(as_text=True)
     assert (
         parse(response.get_data(as_text=True))
-        .find("link", rel="canonical")
-        .attrs["href"]
+        .find("meta", property="og:url")
+        .attrs["content"]
         == parse(expected.get_data(as_text=True))
-        .find("link", rel="canonical")
-        .attrs["href"]
+        .find("meta", property="og:url")
+        .attrs["content"]
     )
 
 

@@ -1994,7 +1994,8 @@ afterthought:
   title fits 65 characters: each inbox's copy of a cross-posted thread is
   self-canonical, so without the segment every copy shared one title
   (Bing "too many pages with identical titles", 2026-11-30). Message
-  pages need no segment because their canonical is the thread page. Every content page
+  pages need no segment because the thread page, not the message page, is
+  the indexed document. Every content page
   leads with exactly one `<h1>` (the page's primary heading, e.g. the
   message subject in the `_message_body.html` partial); base.html and
   the nav emit no `<h1>`. Seven templates that had led with `<h2>` were
@@ -2060,6 +2061,19 @@ afterthought:
   because the index names a file by root count. The cache keys were
   renamed (`sitemap:index:`, `sitemap:yearpages:`, `sitemap:monthpages:`)
   because the cached value stopped being a `(thread, message)` pair.
+
+  **Message pages held by a thread page are noindex (2026-12-03).** On
+  that date Search Console showed 3 URLs indexed and about 45,000
+  "crawled, currently not indexed", down from about 1,580 indexed in early
+  September, while the message canonical already pointed at the thread page.
+  The canonical is a hint Google may overrule; it did not consolidate.
+  So the message page now asks not to be indexed, on the same predicate
+  as its canonical (`thread_view_url`, from `_canonical_destinations_for`),
+  and prints no canonical: a noindex beside a canonical naming another
+  page is a conflicting pair, and the target is the page we want indexed.
+  `og:url` still names the destination, and tests that ask which page a
+  message consolidates onto read it there. A message of an unrankable
+  thread has no thread page, so it stays indexable and self-canonical.
 
   **Order is the only lever for a capped crawler (#1085).** AhrefsBot reads
   `/sitemap.xml` and exactly its first 999 children, so entries go by value:

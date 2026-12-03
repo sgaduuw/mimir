@@ -55,7 +55,8 @@ def test_feed_link_matches_message_canonical_and_real_anchor(
         response = client.get(message_url)
         assert response.status_code == 200
         canonical = re.search(
-            r'<link rel="canonical" href="([^"]+)"', response.get_data(as_text=True)
+            r'<meta property="og:url" content="([^"]+)"',
+            response.get_data(as_text=True),
         ).group(1)
         assert link(entry) == f"{canonical}#m{article_id}"
         target = client.get(urlsplit(canonical).path)
@@ -119,7 +120,7 @@ def test_warm_feed_tracks_root_and_page_changes(
         "a:id", namespaces=NS
     )
     canonical = re.search(
-        r'<link rel="canonical" href="([^"]+)"',
+        r'<meta property="og:url" content="([^"]+)"',
         client.get(message_url).get_data(as_text=True),
     ).group(1)
     assert link(second) == f"{canonical}#m{aid}"

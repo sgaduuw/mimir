@@ -88,7 +88,7 @@ def test_message_wrong_inbox_redirects_to_canonical(client, tmp_path):
         "wrong-inbox-redirect@example.com",
     )
     canonical = re.search(
-        r'<link rel="canonical" href="([^"]+)"', client.get(real_url).data.decode()
+        r'<meta property="og:url" content="([^"]+)"', client.get(real_url).data.decode()
     ).group(1)
 
     _, year, month, art_id = real_url.strip("/").split("/")
@@ -134,7 +134,8 @@ def test_wrong_inbox_redirect_on_a_reply_targets_the_message_not_the_thread_page
     msgs = _seed_three_message_thread(tmp_path, "alpha")
     reply_id, reply_url, _ = msgs["reply"]
     page_canonical = re.search(
-        r'<link rel="canonical" href="([^"]+)"', client.get(reply_url).data.decode()
+        r'<meta property="og:url" content="([^"]+)"',
+        client.get(reply_url).data.decode(),
     ).group(1)
     assert "/t" in page_canonical  # precondition: page is thread-canonical
 
@@ -2433,7 +2434,7 @@ def test_message_page_etag_changes_when_canonical_inbox_moves(client, tmp_path):
 
     def _canonical(resp):
         return re.search(
-            r'<link rel="canonical" href="([^"]+)"', resp.data.decode()
+            r'<meta property="og:url" content="([^"]+)"', resp.data.decode()
         ).group(1)
 
     first = client.get(alpha_url)
@@ -2572,9 +2573,9 @@ def test_message_page_etag_changes_when_a_sibling_revision_canonical_moves(
 
 
 def _canonical_href(resp) -> str:
-    return re.search(r'<link rel="canonical" href="([^"]+)"', resp.data.decode()).group(
-        1
-    )
+    return re.search(
+        r'<meta property="og:url" content="([^"]+)"', resp.data.decode()
+    ).group(1)
 
 
 def test_message_page_etag_follows_target_inbox_thread_canonical(client, tmp_path):
@@ -2728,7 +2729,7 @@ def test_message_page_etag_tracks_thread_render_cap(client, tmp_path, monkeypatc
     longer holds the message (it 404s once the cap grows)."""
 
     def _canonical_of(html):
-        m = re.search(r'<link rel="canonical" href="([^"]+)"', html)
+        m = re.search(r'<meta property="og:url" content="([^"]+)"', html)
         assert m, "no canonical link in the rendered message page"
         return m.group(1)
 

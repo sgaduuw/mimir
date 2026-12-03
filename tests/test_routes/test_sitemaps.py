@@ -533,8 +533,8 @@ def test_sitemap_is_coherent_midway_through_a_backfill(client, tmp_path):
             continue  # conftest rows have synthetic blobs and 404
         assert priority == "0.9" and loc.endswith("/t"), loc
         html = client.get(page).get_data(as_text=True)
-        m = re.search(r'<link rel="canonical" href="([^"]+)"', html)
-        assert m, f"{page} emitted no canonical"
+        m = re.search(r'<meta property="og:url" content="([^"]+)"', html)
+        assert m, f"{page} names no destination"
         canonical = m.group(1).replace("http://localhost", "")
         assert loc == canonical, (
             f"mid-backfill the sitemap lists {loc} but that page's "
@@ -1810,7 +1810,7 @@ def test_every_thread_page_emitter_agrees_byte_for_byte(client, tmp_path, monkey
 
     # 2. The message page's canonical. A third suffix implementation.
     msg_html = client.get(_reply_url).get_data(as_text=True)
-    msg_canonical = re.search(r'<link rel="canonical" href="([^"]+)"', msg_html)
+    msg_canonical = re.search(r'<meta property="og:url" content="([^"]+)"', msg_html)
     assert msg_canonical is not None
     assert msg_canonical.group(1) == holder, (
         f"the message page canonicalises to {msg_canonical.group(1)} while "
@@ -3145,6 +3145,13 @@ def _canonical(html: str) -> str | None:
     return m.group(1) if m else None
 
 
+def _destination(html: str) -> str | None:
+    """Where a message page consolidates. A message its thread page holds is
+    noindex and prints no canonical (#1310); `og:url` carries the same value."""
+    m = re.search(r'<meta property="og:url" content="([^"]+)"', html)
+    return m.group(1) if m else None
+
+
 def test_single_message_thread_is_byte_identical_across_every_emitter(client, tmp_path):
     """#1003: a single-message thread has a `/t` like every other thread,
     and every surface that names its canonical names that `/t` in the same
@@ -3172,7 +3179,7 @@ def test_single_message_thread_is_byte_identical_across_every_emitter(client, tm
         ]
 
     assert {
-        "message canonical": _canonical(client.get(solo_url).get_data(as_text=True)),
+        "message canonical": _destination(client.get(solo_url).get_data(as_text=True)),
         "thread canonical": _canonical(
             client.get(solo_url + "/t").get_data(as_text=True)
         ),
@@ -3221,7 +3228,7 @@ def test_singleton_without_a_thread_root_keeps_its_message_url(client, tmp_path)
     ]
     msg_url = f"http://localhost{solo_url}"
     assert {
-        "message canonical": _canonical(client.get(solo_url).get_data(as_text=True)),
+        "message canonical": _destination(client.get(solo_url).get_data(as_text=True)),
         "indexnow": pushed,
         "listed": listed,
     } == {"message canonical": msg_url, "indexnow": [msg_url], "listed": []}

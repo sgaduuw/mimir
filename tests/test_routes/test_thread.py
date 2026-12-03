@@ -35,6 +35,13 @@ def _canonical_of(html: str) -> str | None:
     return m.group(1) if m else None
 
 
+def _destination_of(html: str) -> str | None:
+    """Where a message page consolidates. A message its thread page holds is
+    noindex and prints no canonical (#1310); `og:url` carries the same value."""
+    m = re.search(r'<meta property="og:url" content="([^"]+)"', html)
+    return m.group(1) if m else None
+
+
 def test_thread_view_renders_every_message_under_one_h1(client, tmp_path):
     """The whole conversation on one page: each message's body inline,
     a single page-level <h1> (the thread subject) with per-message
@@ -200,7 +207,7 @@ def test_message_pages_canonicalise_to_the_thread_view(client, tmp_path):
 
     for url in (root_url, reply_url):
         html = client.get(url).get_data(as_text=True)
-        assert _canonical_of(html).endswith(root_url + "/t"), url
+        assert _destination_of(html).endswith(root_url + "/t"), url
 
     posting = next(
         g
@@ -244,7 +251,7 @@ def test_single_message_thread_canonicalises_to_its_thread_view(client, tmp_path
     one-message thread's message page names that `/t`, as a reply's does."""
     _, url = _ingest_one_article(tmp_path, "alpha", "solo@example.com")
     html = client.get(url).get_data(as_text=True)
-    assert _canonical_of(html) == f"http://localhost{url}/t"
+    assert _destination_of(html) == f"http://localhost{url}/t"
     assert client.get(url + "/t").status_code == 200
 
 
@@ -298,14 +305,14 @@ def test_messages_past_the_cap_canonicalise_to_the_page_holding_them(
     _, nested_url, _ = seeded["nested"]
 
     # Page 1 holds the first two.
-    assert _canonical_of(client.get(root_url).get_data(as_text=True)).endswith(
+    assert _destination_of(client.get(root_url).get_data(as_text=True)).endswith(
         root_url + "/t"
     )
-    assert _canonical_of(client.get(reply_url).get_data(as_text=True)).endswith(
+    assert _destination_of(client.get(reply_url).get_data(as_text=True)).endswith(
         root_url + "/t"
     )
     # The third is on page 2, and says so.
-    assert _canonical_of(client.get(nested_url).get_data(as_text=True)).endswith(
+    assert _destination_of(client.get(nested_url).get_data(as_text=True)).endswith(
         root_url + "/t/2"
     )
 
@@ -384,7 +391,7 @@ def test_canonical_never_points_at_a_thread_without_the_message(client, tmp_path
         [reply_url, reply_url.replace("/alpha/", "/beta/")],
         "root-not-in-target",
     )
-    canonical = _canonical_of(client.get(reply_url).get_data(as_text=True))
+    canonical = _destination_of(client.get(reply_url).get_data(as_text=True))
     assert canonical.endswith(reply_url.replace("/alpha/", "/beta/"))
 
 
@@ -413,7 +420,9 @@ def test_thread_views_are_self_canonical_per_inbox(client, tmp_path):
     assert _canonical_of(client.get(root_url + "/t").get_data(as_text=True)).endswith(
         root_url + "/t"
     )
-    assert _canonical_of(client.get(beta_url).get_data(as_text=True)).endswith(beta_url)
+    assert _destination_of(client.get(beta_url).get_data(as_text=True)).endswith(
+        beta_url
+    )
 
 
 @pytest.mark.parametrize(
@@ -533,7 +542,7 @@ def _assert_canonical_invariants(client, urls, label):
     for url in urls:
         page = client.get(url)
         assert page.status_code == 200, f"{label}: {url} -> {page.status_code}"
-        canonical = _canonical_of(page.get_data(as_text=True))
+        canonical = _destination_of(page.get_data(as_text=True))
         assert canonical, f"{label}: {url} emitted no canonical"
         target = canonical.replace("http://localhost", "")
 
@@ -659,7 +668,7 @@ def test_sitemap_lists_the_canonical_url_for_every_thread_shape(client, tmp_path
         listed = {loc for loc in locs if loc in (url, url + "/t")}
         if not listed:
             continue
-        canonical = _canonical_of(client.get(url).get_data(as_text=True)).replace(
+        canonical = _destination_of(client.get(url).get_data(as_text=True)).replace(
             "http://localhost", ""
         )
         assert listed == {canonical}, (
@@ -1730,7 +1739,7 @@ def test_a_self_parented_message_names_a_thread_view_that_holds_it_once(
     _aid, url = seeded["sp1@x"]
     _restore_legacy_self_parent(_aid)
 
-    canonical = _canonical_of(client.get(url).get_data(as_text=True))
+    canonical = _destination_of(client.get(url).get_data(as_text=True))
     rendered = client.get(url + "/t").get_data(as_text=True)
     count = rendered.count('class="thread-message"')
 
@@ -2026,7 +2035,7 @@ def test_one_dateless_message_does_not_strip_the_thread_canonical(
     for mid in ("g0@x", "g1@x", "g3@x"):
         _, msg_url = seeded[mid]
         html = client.get(msg_url).get_data(as_text=True)
-        canonical = _canonical_of(html)
+        canonical = _destination_of(html)
         assert canonical is not None and canonical.endswith(root_url + "/t"), (
             f"{mid} lost its thread canonical because another message in "
             f"the thread has no date; got {canonical}"
@@ -2594,7 +2603,7 @@ def test_thread_view_renders_a_genuine_single_message_thread(client, tmp_path):
     )
     assert {
         "status": r.status_code,
-        "canonical": _canonical_of(html),
+        "canonical": _destination_of(html),
         "noindex": 'name="robots"' in html,
         "messages": html.count('class="thread-message"'),
         "interactionStatistic": "interactionStatistic" in posting,

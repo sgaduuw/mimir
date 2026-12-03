@@ -448,7 +448,7 @@ def test_cross_post_gate_does_not_walk_the_canonical_inbox_thread(
     resp = client.get(url)
     assert resp.status_code == 200
     canonical = re.search(
-        r'<link rel="canonical" href="([^"]+)"', resp.get_data(as_text=True)
+        r'<meta property="og:url" content="([^"]+)"', resp.get_data(as_text=True)
     )
     expected = _expected_more_url(root_id, art_id, "beta")
     assert expected.startswith("/beta/")  # precondition: another inbox
@@ -483,7 +483,7 @@ def test_cross_post_canonical_needs_the_message_own_row_to_carry_the_root(
 
     assert resp.status_code == 200
     canonical = re.search(
-        r'<link rel="canonical" href="([^"]+)"', resp.get_data(as_text=True)
+        r'<meta property="og:url" content="([^"]+)"', resp.get_data(as_text=True)
     ).group(1)
     art_date = re.search(r"/alpha/(\d+/\d+)/", url).group(1)
     assert canonical.endswith(f"/beta/{art_date}/{art_id}"), canonical
@@ -635,7 +635,7 @@ def test_cross_posted_window_links_this_inbox_page_not_the_canonical_one(
     assert alpha_page.rsplit("/", 1)[-1] != beta_page.rsplit("/", 1)[-1]  # precondition
 
     html = client.get(url).get_data(as_text=True)
-    canonical = re.search(r'<link rel="canonical" href="([^"]+)"', html).group(1)
+    canonical = re.search(r'<meta property="og:url" content="([^"]+)"', html).group(1)
     assert canonical.endswith(beta_page)  # precondition: canonical is beta's page
     assert "View all 40 messages" in html  # precondition: windowed in alpha
     gap_links = set(re.findall(r'href="(/alpha/[^"]*/t(?:/\d+)?)"', html))
