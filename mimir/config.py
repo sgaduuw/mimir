@@ -743,10 +743,13 @@ class Settings(BaseSettings):
     # Crawlers that are NOT listed above are still recognised by a
     # product token: a name ending in one of these markers, followed by
     # a slash (AhrefsBot/7.0, GPTBot/1.0, curl/8.5.0); a token that is
-    # just the marker counts. The slash keeps a browser on a device such
-    # as `CUBOT X30` from being gated. Script tools (curl, wget,
-    # python-requests) are markers too, so operator scripts and smoke
-    # checks using them are gated once the global budget is set.
+    # just the marker counts, and so does a whole UA that is just a marker
+    # with no version (`undici`, #1303). The slash keeps a browser on a
+    # device such as `CUBOT X30` from being gated. Script tools and HTTP
+    # libraries (curl, wget, python-requests, undici, node-fetch, axios,
+    # Go-http-client, okhttp) are markers too, so operator scripts, smoke
+    # checks and stray loops using their default UA are gated once the
+    # global budget is set.
     # Case-insensitive. JSON array in env (CRAWLER_UA_MARKERS); it replaces
     # this default, so a custom list must name search and crawl itself.
     # The contact-URL and bare-word rules in crawler_budget apply whatever
@@ -758,6 +761,11 @@ class Settings(BaseSettings):
         "curl",
         "wget",
         "python-requests",
+        "undici",
+        "node-fetch",
+        "axios",
+        "go-http-client",
+        "okhttp",
         "lightpanda",
         "search",
         "crawl",

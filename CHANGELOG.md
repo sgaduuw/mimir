@@ -13,6 +13,7 @@ changes, not internal refactors. Categories: **Added**,
 
 ### Changed
 
+- The crawler budget recognises the default `User-Agent`s of common HTTP libraries: `undici` (Node's `fetch`, which sends the bare name), `node-fetch`, `axios`, `Go-http-client` and `okhttp` join the default `CRAWLER_UA_MARKERS`, and a whole `User-Agent` that is just a marker with no version now counts like a `marker/version` token. On 2026-12-03 one `undici` client fetched a single page 45,112 times in under three hours with no limit applied. With the global budget set, these clients now draw on the default share like other unlisted crawlers; a deployment that sets `CRAWLER_UA_MARKERS` itself keeps its own list. A `CRAWLER_UA_BUDGETS` key equal to one of the new markers (`okhttp`, for example) is now refused at startup like any marker key; spell it with the slash (`okhttp/`) to give those clients their own percentage (#1303).
 - The revision links carry accessible names that stand alone, so a screen reader listing a page's links no longer hears a run of identical "[diff against previous]" or bare "v3" entries: "Diff against previous for v3", "Go to revision v3", "Go to this post: re-post of v3 from 2026-10-30", and on a superseded revision's status line "Go to v8, which supersedes this revision". Each label starts with the link's visible words, so speech input still matches what is on screen. The visible text and the links are unchanged (#1306).
 
 ### Fixed
