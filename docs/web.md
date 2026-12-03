@@ -195,7 +195,7 @@ its canonical message URL; a wrong date or an unknown list still returns 404.
 | `/r/<message-id>`, `/all/<message-id>/` | Accept pasted lore shapes through the same global Message-ID lookup; input-only aliases, never emitted by the site |
 | `/m/?id=<text>` | The same lookup for a GET form. Accepts a bare ID, `<id>`, `mid:<id>`, or a lore-style URL or path ending in the ID; a miss is a 404 |
 | `/<inbox>/m/<message-id>` | Message lookup restricted to an inbox |
-| `/<inbox>/<YYYY>/<MM>/<id>` | Message and thread tree |
+| `/<inbox>/<YYYY>/<MM>/<id>` | Message and thread tree; `noindex` with no canonical when a thread page holds the message, which is the indexed page (its `.md` form sends `X-Robots-Tag: noindex`) |
 | `/<inbox>/<YYYY>-<MM>-<id>`, `.../<YYYY>-<MM>-<id>/t` | Recovery aliases redirect (301) to the existing slash-form message or thread route |
 | `/<inbox>/<YYYY>/<MM>/<root-id>/t` | First page of a whole thread |
 | `/<inbox>/<YYYY>/<MM>/<root-id>/t/<page>` | Subsequent thread page |
