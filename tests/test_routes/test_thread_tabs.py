@@ -887,21 +887,24 @@ def test_the_related_heading_is_not_on_the_page_without_the_fragment(client, tmp
 def test_each_disclosure_links_the_related_list_for_readers_without_js(
     client, tmp_path
 ):
-    """A reader without JS gets a `<noscript>` link to the very URL
-    `hx-get` fetches, so the two cannot drift."""
+    """A reader without JS gets a `<noscript>` link to the patch's message
+    page, which renders the same related list, while `hx-get` fetches the
+    fragment. Never a link to the `/api/` fragment itself: search engines
+    listed those and sent readers to bare HTML (#1302)."""
     import re
 
     seeded = _seed_two_versions(tmp_path, 2)
     page = client.get(seeded["c@x"][1] + "/t").get_data(as_text=True)
     for mid in ("p1@x", "p2@x"):
-        aid = seeded[mid][0]
+        aid, message_url = seeded[mid]
         start = page.index(f'<details class="patch-detail" id="patch-{aid}"')
         block = page[start : page.index('class="patch-related"', start)]
         get = re.search(r'hx-get="([^"]+)"', block).group(1)
+        assert get == f"/api/alpha/related/{aid}", (mid, get)
         links = re.findall(
             r"<noscript>.*?href=\"([^\"]+)\".*?</noscript>", block, re.DOTALL
         )
-        assert links == [get], (mid, links)
+        assert links == [message_url], (mid, links)
 
 
 def test_the_patch_index_rules_reach_its_rows_and_not_the_timeline_inside_one():

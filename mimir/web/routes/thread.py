@@ -87,6 +87,7 @@ from mimir.web.urls import (
     _abort_404_unless_linked,
     _get_inbox_or_404,
     _markdown_response,
+    _msg_path,
     _msg_url,
     _not_modified,
     _site_base,
@@ -965,6 +966,12 @@ def thread_view(
                     "id": row.id,
                     "subject": row.subject,
                     "href": _message_href(root_node, inbox.name, i // cap + 1, row.id),
+                    # The no-JS fallback for the related list: the message
+                    # page, which renders it, never the /api/ fragment (#1302).
+                    # None for a dateless patch: it has no message page.
+                    "url": _msg_path(row.id, row.date, inbox.name)
+                    if row.date is not None
+                    else None,
                 }
                 for i, row in enumerate(ordered_rows)
                 if row.id in nonroot_patch_ids
