@@ -1152,3 +1152,79 @@ def test_front_merge_window_figures_layout(client, session, monkeypatch, tmp_pat
         server.shutdown()
         worker.join(timeout=5)
         server.server_close()
+
+
+def test_maintainer_profile_at_desktop_and_phone_widths(client, session, tmp_path):
+    """#1307: the 5.13.0 profile sections (recent messages and reviews,
+    per-subsystem activity, co-maintainer chips) hold long unbroken
+    strings. Seed each with hostile lengths and require no horizontal
+    overflow at either width."""
+    from tests.test_routes.test_maintainer_feeds import ADDRESS, _message
+    from tests.test_routes.test_maintainer_profile_activity import _review, _warm
+    from tests.test_routes.test_maintainers import _add_subsystem
+
+    long_word = "x" * 90
+    peers = [
+        (
+            "M",
+            f"Co Maintainer {n} {long_word[:40]}",
+            f"peer{n}-{long_word[:50]}@kernel.org",
+        )
+        for n in range(6)
+    ]
+    _add_subsystem(
+        session,
+        "AN UNUSUALLY LONG SUBSYSTEM NAME (WITH QUALIFIERS) " + long_word.upper(),
+        "Maintained",
+        [("M", "Foo Maintainer " + long_word[:30], ADDRESS), *peers],
+    )
+    for n in range(4):
+        _message(
+            session,
+            f"[PATCH v9 {n}/4] {long_word}: an unusually long subject " * 2,
+            ADDRESS,
+            age=60 + n,
+        )
+        _review(session, f"[PATCH {n}] reviewed-{long_word}-with-a-long-tail")
+    _warm(session)
+    # Precondition: every section under test renders.
+    body = client.get("/maintainers/" + ADDRESS).get_data(as_text=True)
+    for section in ("co-maintainers", "recent-messages", "recent-reviews"):
+        assert f'id="{section}"' in body, section
+
+    playwright = playwright_api()
+    server = make_server("127.0.0.1", 0, client.application, threaded=True)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with playwright.sync_playwright() as p, p.chromium.launch() as browser:
+            page = browser.new_page()
+            base = f"http://127.0.0.1:{server.server_port}"
+            blocked = block_external_requests(page, base)
+            checked = 0
+            for width in (1280, 390):
+                page.set_viewport_size({"width": width, "height": 900})
+                page.goto(f"{base}/maintainers/{ADDRESS}")
+                assert page.evaluate(
+                    "getComputedStyle(document.documentElement)"
+                    ".getPropertyValue('--pico-font-family')"
+                ).strip()
+                shot = tmp_path / f"maintainer-{width}.png"
+                page.screenshot(path=str(shot), full_page=True)
+                print(shot)
+                assert page.evaluate(
+                    "document.documentElement.scrollWidth <= innerWidth"
+                ), width
+                overflow = page.evaluate(
+                    """() => [...document.querySelectorAll('main *')]
+                      .filter(el => el.getBoundingClientRect().right > innerWidth + 1)
+                      .map(el => el.tagName + '.' + el.className)"""
+                )
+                assert overflow == [], (width, overflow[:5])
+                checked += 1
+            assert checked == 2
+            assert blocked == []
+    finally:
+        server.shutdown()
+        thread.join(timeout=5)
+        server.server_close()

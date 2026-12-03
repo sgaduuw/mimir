@@ -11,8 +11,13 @@ changes, not internal refactors. Categories: **Added**,
 
 ## [Unreleased]
 
+### Changed
+
+- The revision links carry accessible names that stand alone, so a screen reader listing a page's links no longer hears a run of identical "[diff against previous]" or bare "v3" entries: "Diff against previous for v3", "Go to revision v3", "Go to this post: re-post of v3 from 2026-10-30", and on a superseded revision's status line "Go to v8, which supersedes this revision". Each label starts with the link's visible words, so speech input still matches what is on screen. The visible text and the links are unchanged (#1306).
+
 ### Fixed
 
+- A long last breadcrumb, such as a maintainer's name or a long subject, now wraps instead of pushing the page wider than a phone screen. A new browser layout test checks the maintainer profile at phone and desktop width with long values in every section (#1307).
 - Thread pages no longer link the per-message `/api/<inbox>/metadata/<id>` and per-patch `/api/<inbox>/related/<id>` fragments as their no-JavaScript fallbacks; both now link the message page, which shows the same content. A search engine had listed those fragment URLs, and in the week to 2026-12-03 about 240 readers landed on a bare, unstyled fragment, most of them from Brave Search. A reader who still opens an article-id fragment (`metadata`, `body` or `related`) as a page (`Sec-Fetch-Dest: document`, no `HX-Request`) is sent to the message page with an uncached 301 (a dateless message, which has no message page, keeps its fragment and gets no fallback link); htmx and scripts get the fragment as before, now with `Vary: Sec-Fetch-Dest, HX-Request`. The per-endpoint Cache-Control policy no longer overrides a response's own `no-store` (#1302).
 
 ## [5.13.3], 2026-12-02

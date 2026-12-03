@@ -690,6 +690,10 @@ nav .subsystems-dd details[open] ~ ul { display: flex; }
 /* Pico styles a breadcrumb only as `nav[aria-label=breadcrumb]` over
    `ul > li`; its default divider is ">". */
 nav[aria-label=breadcrumb] { --pico-nav-breadcrumb-divider: "/"; }
+/* A flex item never shrinks below its content, so a long last crumb (a
+   maintainer's name, a subject) pushed the page wider than a phone (#1307).
+   Only the last one shrinks: the ancestors are short words and stay whole. */
+nav[aria-label=breadcrumb] li:last-child { min-width: 0; overflow-wrap: anywhere; }
 
 /* Thread tabs (#989). thread-tabs.js sets data-tab on the message
    container; these rules hide what that tab does not show, so messages
