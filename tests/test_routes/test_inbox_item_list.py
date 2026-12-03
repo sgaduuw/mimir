@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 
 
 def _canonical(html: str) -> str | None:
-    m = re.search(r'<link rel="canonical" href="([^"]+)"', html)
+    m = re.search(r'<meta property="og:url" content="([^"]+)"', html)
     return m.group(1) if m else None
 
 

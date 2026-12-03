@@ -533,7 +533,7 @@ def test_sitemap_is_coherent_midway_through_a_backfill(client, tmp_path):
             continue  # conftest rows have synthetic blobs and 404
         assert priority == "0.9" and loc.endswith("/t"), loc
         html = client.get(page).get_data(as_text=True)
-        m = re.search(r'<link rel="canonical" href="([^"]+)"', html)
+        m = re.search(r'<meta property="og:url" content="([^"]+)"', html)
         assert m, f"{page} emitted no canonical"
         canonical = m.group(1).replace("http://localhost", "")
         assert loc == canonical, (
@@ -1520,7 +1520,7 @@ def test_sitemap_lists_every_thread_page_and_each_one_resolves(
             f"sitemap advertises {loc}, which {resp.status_code}s"
         )
         canonical_match = _re.search(
-            r'<link rel="canonical" href="([^"]+)"', resp.get_data(as_text=True)
+            r'<meta property="og:url" content="([^"]+)"', resp.get_data(as_text=True)
         )
         canonical = canonical_match.group(1) if canonical_match else None
         assert canonical is not None and canonical.endswith(loc), (
@@ -1728,7 +1728,7 @@ def test_sitemap_loc_is_byte_identical_to_the_pages_own_canonical(
         page = client.get(path)
         assert page.status_code == 200, f"{loc} does not resolve"
         canonical = re.search(
-            r'<link rel="canonical" href="([^"]+)"', page.get_data(as_text=True)
+            r'<meta property="og:url" content="([^"]+)"', page.get_data(as_text=True)
         )
         assert canonical is not None, f"{loc} emitted no canonical"
         assert canonical.group(1) == loc, (
@@ -1810,7 +1810,7 @@ def test_every_thread_page_emitter_agrees_byte_for_byte(client, tmp_path, monkey
 
     # 2. The message page's canonical. A third suffix implementation.
     msg_html = client.get(_reply_url).get_data(as_text=True)
-    msg_canonical = re.search(r'<link rel="canonical" href="([^"]+)"', msg_html)
+    msg_canonical = re.search(r'<meta property="og:url" content="([^"]+)"', msg_html)
     assert msg_canonical is not None
     assert msg_canonical.group(1) == holder, (
         f"the message page canonicalises to {msg_canonical.group(1)} while "
@@ -2264,7 +2264,7 @@ def test_subsystem_index_entry_is_its_canonical_dated_and_linked_back(client, tm
     assert entry.group(2) == newest
 
     index = client.get("/alpha/subsystems/").get_data(as_text=True)
-    canonical = re.search(r'<link rel="canonical" href="([^"]+)"', index).group(1)
+    canonical = re.search(r'<meta property="og:url" content="([^"]+)"', index).group(1)
     assert canonical == entry.group(1)
 
     page = client.get("/alpha/subsystems/bcachefs/").get_data(as_text=True)
@@ -3141,7 +3141,7 @@ def test_the_slow_warm_leaves_older_periods_alone(client, tmp_path):
 
 
 def _canonical(html: str) -> str | None:
-    m = re.search(r'<link rel="canonical" href="([^"]+)"', html)
+    m = re.search(r'<meta property="og:url" content="([^"]+)"', html)
     return m.group(1) if m else None
 
 
@@ -3647,7 +3647,8 @@ def test_directory_hub_letter_loc_link_and_canonical_are_identical(client, sessi
             page = client.get(path)
             assert page.status_code == 200
             canonical = re.search(
-                r'<link rel="canonical" href="([^"]+)"', page.get_data(as_text=True)
+                r'<meta property="og:url" content="([^"]+)"',
+                page.get_data(as_text=True),
             )
             assert canonical
             assert canonical.group(1) == f"http://localhost{path}"

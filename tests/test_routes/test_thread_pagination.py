@@ -28,7 +28,7 @@ from tests.test_routes._helpers import (
 
 
 def _canonical(html):
-    m = re.search(r'<link rel="canonical" href="([^"]+)"', html)
+    m = re.search(r'<meta property="og:url" content="([^"]+)"', html)
     return m.group(1) if m else None
 
 

@@ -11,6 +11,10 @@ changes, not internal refactors. Categories: **Added**,
 
 ## [Unreleased]
 
+### Changed
+
+- A message page whose thread page holds it is now `noindex` (a `<meta name="robots">` tag, and `X-Robots-Tag` on its `.md` form), and it no longer names a canonical, so the noindex cannot be read as applying to the thread page. The thread (`/t`) page is the one document asking to be indexed. Search Console listed about 45,000 of the site's URLs as "crawled, currently not indexed" on 2026-12-03, with 3 indexed. A message in a thread that cannot be ranked yet has no thread page, so it stays indexable with its own canonical. Message pages were already out of the sitemaps (#1089); links between pages are unchanged (#1310).
+
 ## [5.14.0], 2026-12-03
 
 ### Changed

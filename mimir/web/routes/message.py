@@ -209,6 +209,13 @@ def message(
             if destination is not None and destination.page is not None
             else None
         )
+        # A message its thread page holds is a copy of that page. Google left
+        # ~45k of the site's URLs "crawled, currently not indexed" (GSC,
+        # 2026-12-03), so only the thread page asks to be indexed. Same
+        # predicate as the canonical: an unrankable thread has no /t page and
+        # its messages stay indexable. No canonical alongside the noindex, so
+        # the noindex cannot be read as applying to the thread page.
+        noindex = thread_view_url is not None
         own_page_no = (
             destination.page
             if destination is not None and destination.inbox_name == inbox.name
@@ -315,7 +322,12 @@ def message(
                 article=article,
                 thread_view_url=thread_view_url,
             )
-            return _markdown_response(body, etag, canonical_url)
+            response = _markdown_response(
+                body, etag, None if noindex else canonical_url
+            )
+            if noindex:
+                response.headers["X-Robots-Tag"] = "noindex"
+            return response
 
         # If the thread root still has a thread_parent (i.e. our walk-up hit
         # the top of what we have, but the original chain continued through
@@ -592,6 +604,7 @@ def message(
             parent_off_list_hints=parent_off_list_hints,
             cross_post_inboxes=cross_post_inboxes,
             canonical_url=canonical_url,
+            noindex=noindex,
             thread_view_url=thread_view_url,
             page_json_ld=page_json_ld,
             subsystem_hits=subsystem_hits,

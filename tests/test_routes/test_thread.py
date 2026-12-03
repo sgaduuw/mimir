@@ -31,7 +31,7 @@ def _restore_legacy_self_parent(article_id):
 
 
 def _canonical_of(html: str) -> str | None:
-    m = re.search(r'<link rel="canonical" href="([^"]+)"', html)
+    m = re.search(r'<meta property="og:url" content="([^"]+)"', html)
     return m.group(1) if m else None
 
 

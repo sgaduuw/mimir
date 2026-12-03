@@ -99,28 +99,38 @@ def test_message_md_is_served_as_markdown(client, tmp_path):
     assert "md-basic@example.com" not in text
 
 
-def test_message_md_canonical_header_is_the_html_canonical(client, tmp_path):
-    _, url = _ingest_one_article(tmp_path, "alpha", "md-canon@example.com")
-    page = client.get(url).get_data(as_text=True)
-    r = client.get(url + ".md")
-    assert r.status_code == 200
-    assert _link_canonical(r) == _canonical(page)
-    assert _canonical(page).endswith(url + "/t")  # precondition: its `/t` (#1003)
+def test_message_md_follows_the_html_page_on_indexing(client, tmp_path):
+    """A message its thread page holds is noindex in both forms and names no
+    canonical. Once its thread is unrankable it has no /t page: both
+    forms are indexable again and the `.md` names the HTML canonical,
+    byte-identical."""
+    from sqlalchemy import delete, update
 
+    from mimir.extensions import SessionLocal
+    from mimir.models import ArticleList, CacheEntry
 
-def test_reply_md_canonical_names_the_thread_page(client, tmp_path):
-    """A reply cedes its canonical to the thread page holding it. The
-    `.md` must name that page, byte-identical to the HTML, not the
-    reply's own URL (a canonical chain)."""
     seeded = seed_thread_shape(
         tmp_path, "alpha", [("root@x", None), ("reply@x", "root@x")]
     )
-    _, root_url = seeded["root@x"]
     _, reply_url = seeded["reply@x"]
     page = client.get(reply_url).get_data(as_text=True)
-    assert _canonical(page).endswith(root_url + "/t")  # precondition
+    assert '<meta name="robots" content="noindex">' in page
+    assert _canonical(page) is None
     r = client.get(reply_url + ".md")
     assert r.status_code == 200
+    assert r.headers.get("X-Robots-Tag") == "noindex"
+    assert "Link" not in r.headers
+
+    with SessionLocal() as s:
+        s.execute(update(ArticleList).values(thread_root_id=None))
+        s.execute(delete(CacheEntry))
+        s.commit()
+
+    page = client.get(reply_url).get_data(as_text=True)
+    assert 'name="robots"' not in page
+    assert _canonical(page).endswith(reply_url)  # its own URL, no /t
+    r = client.get(reply_url + ".md")
+    assert "X-Robots-Tag" not in r.headers
     assert _link_canonical(r) == _canonical(page)
 
 
