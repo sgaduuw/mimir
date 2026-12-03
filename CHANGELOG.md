@@ -11,6 +11,8 @@ changes, not internal refactors. Categories: **Added**,
 
 ## [Unreleased]
 
+## [5.14.0], 2026-12-03
+
 ### Changed
 
 - The crawler budget recognises the default `User-Agent`s of common HTTP libraries: `undici` (Node's `fetch`, which sends the bare name), `node-fetch`, `axios`, `Go-http-client` and `okhttp` join the default `CRAWLER_UA_MARKERS`, and a whole `User-Agent` that is just a marker with no version now counts like a `marker/version` token. On 2026-12-03 one `undici` client fetched a single page 45,112 times in under three hours with no limit applied. With the global budget set, these clients now draw on the default share like other unlisted crawlers; a deployment that sets `CRAWLER_UA_MARKERS` itself keeps its own list. A `CRAWLER_UA_BUDGETS` key equal to one of the new markers (`okhttp`, for example) is now refused at startup like any marker key; spell it with the slash (`okhttp/`) to give those clients their own percentage (#1303).
@@ -7044,7 +7046,7 @@ indexer line (post-rewrite from the early NNTP/mongo prototype).
 - `git clone` argv hardened against manifest-driven injection.
 - Pinned CDN assets with SRI hashes.
 
-[Unreleased]: https://github.com/sgaduuw/mimir/compare/v5.13.3...HEAD
+[Unreleased]: https://github.com/sgaduuw/mimir/compare/v5.14.0...HEAD
 [3.11.1]: https://github.com/sgaduuw/mimir/releases/tag/v3.11.1
 [3.11.0]: https://github.com/sgaduuw/mimir/releases/tag/v3.11.0
 [3.10.1]: https://github.com/sgaduuw/mimir/releases/tag/v3.10.1
