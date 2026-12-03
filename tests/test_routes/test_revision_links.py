@@ -40,7 +40,7 @@ def _canon_path(client, aid):
 def _check(client, url):
     page = client.get(url).get_data(as_text=True)
     hrefs = re.findall(r'<a class="rev-label" href="([^"]+)"', page) + re.findall(
-        r'<a href="([^"]+)">go to this post</a>', page
+        r'<a href="([^"]+)"[^>]*>go to this post</a>', page
     )
     assert hrefs  # precondition: the page has revision links
     bad = []
@@ -439,7 +439,7 @@ def test_fragment_from_thread_stays_uncached_and_unindexed(client, tmp_path, cap
     assert "ETag" not in r.headers
 
 
-_GO_TO = re.compile(r'<a href="([^"]+)">\[go to v2\]</a>')
+_GO_TO = re.compile(r'<a href="([^"]+)"[^>]*>\[go to v2\]</a>')
 
 
 def test_status_line_links_the_newer_revision_like_the_fold(client, tmp_path, cap2):
@@ -472,3 +472,43 @@ def test_status_line_links_the_newer_revision_like_the_fold(client, tmp_path, ca
     # Without `context=thread` it stays v2 patch 1's message page.
     go_to, _ = links(f"/api/alpha/metadata/{q1}")
     assert go_to == [f"/alpha/2024/01/{p1}"]
+
+
+_FOLD = re.compile(r'<details class="revisions-fold".*?</details>', re.DOTALL)
+_LINK = re.compile(r"<a\b([^>]*)>(.*?)</a>", re.DOTALL)
+
+
+def test_every_revision_link_has_a_label_that_stands_alone(client, tmp_path, cap2):
+    """#1306: a screen reader listing links heard a run of identical
+    `[diff against previous]` and bare `v3` names. Each fold's links carry
+    an `aria-label` unique within that fold, and the status line names why
+    it links the newer revision."""
+    seeded = _seed_with_repost(tmp_path)
+    page = client.get(_v1_thread_path(_ids("c1@x")[0])(1)).get_data(as_text=True)
+    folds = _FOLD.findall(page)
+    assert folds  # precondition
+    seen = {"diff": 0, "version": 0, "repost": 0}
+    for fold in folds:
+        labels = []
+        for attrs, text in _LINK.findall(fold):
+            label = re.search(r'aria-label="([^"]+)"', attrs)
+            assert label, (text, attrs)
+            labels.append(label.group(1))
+            if text == "[diff against previous]":
+                assert re.fullmatch(r"Diff against previous for v\d", label.group(1))
+                seen["diff"] += 1
+            elif text == "go to this post":
+                assert re.fullmatch(
+                    r"Go to this post: re-post of v\d from \d{4}-\d{2}-\d{2}",
+                    label.group(1),
+                )
+                seen["repost"] += 1
+            else:
+                assert label.group(1) == f"Go to revision {text}"
+                seen["version"] += 1
+        assert len(labels) == len(set(labels)), labels
+    # Count executions: each kind of link was actually checked.
+    assert all(seen.values()), seen
+    assert seeded  # the seed ran
+    status = re.search(r'<a href="[^"]+" aria-label="([^"]+)">\[go to v2\]</a>', page)
+    assert status and status.group(1) == "Go to v2, which supersedes this revision"
