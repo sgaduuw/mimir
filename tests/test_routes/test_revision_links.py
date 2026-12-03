@@ -33,7 +33,9 @@ def _canon_path(client, aid):
     if r.status_code == 301:
         r = client.get(r.headers["Location"])
     assert r.status_code == 200, (url, r.status_code)
-    c = re.search(r'<link rel="canonical" href="([^"]+)"', r.get_data(as_text=True))
+    c = re.search(
+        r'<meta property="og:url" content="([^"]+)"', r.get_data(as_text=True)
+    )
     return re.sub(r"^https?://[^/]+", "", c.group(1))
 
 

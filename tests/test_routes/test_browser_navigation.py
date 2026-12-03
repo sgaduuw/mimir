@@ -171,14 +171,14 @@ def test_htmx_navigation_and_progressive_links(client, tmp_path, monkeypatch):
                 metadata = page.evaluate(
                     """html => {
                     var restored = new DOMParser().parseFromString(html, 'text/html');
-                    var selector = 'title, meta[name="description"], link[rel="canonical"], script[type="application/ld+json"]';
+                    var selector = 'title, meta[name="description"], meta[name="robots"], link[rel="canonical"], script[type="application/ld+json"]';
                     return [document, restored].map(doc =>
                         Array.from(doc.head.querySelectorAll(selector), node => node.outerHTML));
                 }""",
                     restored.text(),
                 )
                 assert len(metadata[1]) >= 4, (
-                    "Fixture needs title, description, canonical and JSON-LD"
+                    "Fixture needs title, description, robots (canonical when indexable) and JSON-LD"
                 )
                 assert metadata[0] == metadata[1], (
                     "History left stale document metadata"

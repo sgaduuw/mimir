@@ -220,14 +220,14 @@ def markdown_path(path: str) -> str:
     return path + MD_SUFFIX
 
 
-def _markdown_response(body: str, etag: str, canonical_url: str) -> Response:
+def _markdown_response(body: str, etag: str, canonical_url: str | None) -> Response:
     """A rendered Markdown page with its own validator and a canonical
     header naming the HTML page's own canonical, the very value
-    base.html prints, so a reply's names its thread page rather than
-    starting a chain."""
+    base.html prints. None when the HTML page prints none (noindex)."""
     response = Response(body, mimetype="text/markdown")
     response.set_etag(etag)
-    response.headers["Link"] = f'<{canonical_url}>; rel="canonical"'
+    if canonical_url is not None:
+        response.headers["Link"] = f'<{canonical_url}>; rel="canonical"'
     return response
 
 
