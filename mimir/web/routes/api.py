@@ -8,7 +8,7 @@ route-rich `dashboards.py` further.
 
 import hashlib
 
-from flask import Response, abort, render_template, request
+from flask import Response, abort, redirect, render_template, request
 from sqlalchemy import select
 
 import mimir
@@ -25,7 +25,12 @@ from mimir.web.routes._message_metadata import message_metadata
 from mimir.web.routes._validators import allowlist_tag
 from mimir.web.routes.dashboards import RECENT_PAGE_SIZE, _fetch_recent
 from mimir.web.routes.thread import _revision_hrefs
-from mimir.web.urls import _abort_404_unless_linked, _get_inbox_or_404, _not_modified
+from mimir.web.urls import (
+    _abort_404_unless_linked,
+    _get_inbox_or_404,
+    _msg_url,
+    _not_modified,
+)
 
 # Hard ceiling on `?offset=` for the load-more endpoint. SQLite's
 # OFFSET walks `offset` rows on the date index before returning
@@ -62,6 +67,44 @@ def api_recent(inbox_name: str):
     )
 
 
+def _page_for_a_navigation(session, inbox, article_id: int) -> Response | None:
+    """A 301 to the message page when a reader opened a fragment URL as a
+    page (#1302): search engines listed these fragments and sent readers to
+    a bare, unstyled piece of HTML. Only a top-level navigation is sent on
+    (`Sec-Fetch-Dest: document`, no `HX-Request`); htmx, scripts and the
+    test client get the fragment as before. The target is the message page
+    in this inbox, the URL the thread page's own links use (`_msg_url`).
+
+    `no-store` because browsers share one cache between navigations and
+    fetches: a cached 301 would also redirect the page's own htmx request
+    for this URL. Call it after the inbox-membership check, so a URL the
+    route would 404 still 404s."""
+    if (
+        request.headers.get("Sec-Fetch-Dest") != "document"
+        or "HX-Request" in request.headers
+    ):
+        return None
+    article = session.get(Article, article_id)
+    if article is None:
+        abort(404)
+    if article.date is None:
+        # A dateless message has no message page (the route 404s it on
+        # purpose), so the fragment is the best there is.
+        return None
+    response = redirect(_msg_url(article, inbox.name), 301)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+def _fragment_headers(response: Response) -> Response:
+    """A fragment's response depends on the two headers that decide the
+    redirect above, so caches must key on them."""
+    response.vary.update(("Sec-Fetch-Dest", "HX-Request"))
+    # A fragment is not a page, and /api/ is robots-disallowed already.
+    response.headers["X-Robots-Tag"] = "noindex"
+    return response
+
+
 @bp_web.route("/api/<inbox_name>/related/<int:article_id>")
 def api_related_patches(inbox_name: str, article_id: int):
     """The thread page's per-patch "Other recent patches touching these
@@ -77,15 +120,15 @@ def api_related_patches(inbox_name: str, article_id: int):
     with SessionLocal() as session:
         inbox = _get_inbox_or_404(session, inbox_name)
         _abort_404_unless_linked(session, inbox, article_id)
+        if (moved := _page_for_a_navigation(session, inbox, article_id)) is not None:
+            return moved
         related = related_patches(session, article_id)
         response = Response(
             render_template(
                 "_related_patch_list.html", related_patches=related, heading=True
             )
         )
-    # A fragment is not a page, and /api/ is robots-disallowed already.
-    response.headers["X-Robots-Tag"] = "noindex"
-    return response
+    return _fragment_headers(response)
 
 
 @bp_web.route("/api/<inbox_name>/body/<int:article_id>")
@@ -112,6 +155,8 @@ def api_message_body(inbox_name: str, article_id: int):
         ).one_or_none()
         if link is None:
             abort(404)
+        if (moved := _page_for_a_navigation(session, inbox, article_id)) is not None:
+            return moved
         etag = hashlib.blake2s(
             "|".join(
                 (
@@ -137,10 +182,7 @@ def api_message_body(inbox_name: str, article_id: int):
             )
             response = Response(f'<div class="message-body">{body}</div>')
     response.set_etag(etag)
-    # A fragment is not a page: nothing to index, and /api/ is
-    # robots-disallowed already.
-    response.headers["X-Robots-Tag"] = "noindex"
-    return response
+    return _fragment_headers(response)
 
 
 @bp_web.route("/api/<inbox_name>/metadata/<int:article_id>")
@@ -168,6 +210,8 @@ def api_message_metadata(inbox_name: str, article_id: int):
         )
         if article is None:
             abort(404)
+        if (moved := _page_for_a_navigation(session, inbox, article_id)) is not None:
+            return moved
         context = message_metadata(session, inbox, article)
         if request.args.get("context") == "thread":
             state = context["patch_state"]
@@ -179,6 +223,5 @@ def api_message_metadata(inbox_name: str, article_id: int):
                 ordered_rows=[],
             )
         response = Response(render_template("_message_metadata.html", **context))
-    response.headers["X-Robots-Tag"] = "noindex"
     response.headers["Cache-Control"] = "no-store"
-    return response
+    return _fragment_headers(response)

@@ -290,7 +290,10 @@ def _add_cache_headers(response):
     # error responses shouldn't be pinned in upstream caches.
     if response.status_code in (200, 301, 302, 304):
         rule = _CACHE_CONTROL_BY_ENDPOINT.get(request.endpoint)
-        if rule:
+        # A route's own `no-store` is never weakened: the fragments' 301 to
+        # the message page (#1302) must not be cached, or the browser would
+        # also redirect the page's htmx fetch of the same URL.
+        if rule and "no-store" not in response.headers.get("Cache-Control", ""):
             response.headers["Cache-Control"] = rule
     # These routes return a partial under `HX-Request: true`
     # and the full page otherwise. Without Vary, caches (browser

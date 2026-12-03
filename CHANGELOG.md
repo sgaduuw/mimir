@@ -11,6 +11,10 @@ changes, not internal refactors. Categories: **Added**,
 
 ## [Unreleased]
 
+### Fixed
+
+- Thread pages no longer link the per-message `/api/<inbox>/metadata/<id>` and per-patch `/api/<inbox>/related/<id>` fragments as their no-JavaScript fallbacks; both now link the message page, which shows the same content. A search engine had listed those fragment URLs, and in the week to 2026-12-03 about 240 readers landed on a bare, unstyled fragment, most of them from Brave Search. A reader who still opens an article-id fragment (`metadata`, `body` or `related`) as a page (`Sec-Fetch-Dest: document`, no `HX-Request`) is sent to the message page with an uncached 301 (a dateless message, which has no message page, keeps its fragment and gets no fallback link); htmx and scripts get the fragment as before, now with `Vary: Sec-Fetch-Dest, HX-Request`. The per-endpoint Cache-Control policy no longer overrides a response's own `no-store` (#1302).
+
 ## [5.13.3], 2026-12-02
 
 ### Fixed
