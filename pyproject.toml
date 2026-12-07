@@ -12,7 +12,7 @@ dependencies = [
     "alembic>=1.20.1,<2.0.0",
     "dulwich>=1.2.22,<2.0.0",
     "pydantic>=2.14.4,<3.0.0",
-    "pydantic-settings>=2.16.3,<3.0.0",
+    "pydantic-settings>=2.16.4,<3.0.0",
     "pygments>=2.21.0,<3.0.0",
     "gunicorn>=27.0.1,<28.0.0",
 ]
