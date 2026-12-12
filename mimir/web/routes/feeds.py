@@ -15,6 +15,7 @@ from mimir.extensions import SessionLocal
 from mimir.maintainer_directory import maintainer_path, resolve_maintainer_profile
 from mimir.seo import atom_response
 from mimir.seo.feed_data import feed_data, maintainer_feed_data
+from mimir.seo.feed_summaries import entry_summaries
 from mimir.web._blueprint import bp_web
 from mimir.web.filters import _listing_name_filter
 from mimir.web.routes.search import SEARCH_QUERY_MAX_LEN, SEARCH_QUERY_MIN_LEN
@@ -30,6 +31,7 @@ def inbox_feed(inbox_name: str):
     with SessionLocal() as session:
         inbox = _get_inbox_or_404(session, inbox_name)
         entries, entry_urls, canonical_names, expires_at = feed_data(session, inbox)
+        summaries = entry_summaries(session, entries, entry_urls)
 
     base = _site_base() + "/"
     return atom_response(
@@ -43,6 +45,7 @@ def inbox_feed(inbox_name: str):
         canonical_inbox_by_article=canonical_names,
         entry_urls=entry_urls,
         link_expires_at=expires_at,
+        summaries=summaries,
     )
 
 
@@ -59,6 +62,7 @@ def author_feed(inbox_name: str, sub: str):
         entries, entry_urls, canonical_names, expires_at = feed_data(
             session, inbox, author=sub
         )
+        summaries = entry_summaries(session, entries, entry_urls)
 
     base = _site_base() + "/"
     sub_quoted = quote(sub, safe="")
@@ -73,6 +77,7 @@ def author_feed(inbox_name: str, sub: str):
         canonical_inbox_by_article=canonical_names,
         entry_urls=entry_urls,
         link_expires_at=expires_at,
+        summaries=summaries,
     )
 
 
@@ -91,6 +96,7 @@ def maintainer_feed(address: str):
         entries, entry_urls, canonical_names, expires_at = maintainer_feed_data(
             session, profile.address
         )
+        summaries = entry_summaries(session, entries, entry_urls)
     name = _listing_name_filter(profile.name)
     if name == "unknown sender":
         name = profile.address
@@ -107,4 +113,5 @@ def maintainer_feed(address: str):
         canonical_inbox_by_article=canonical_names,
         entry_urls=entry_urls,
         link_expires_at=expires_at,
+        summaries=summaries,
     )

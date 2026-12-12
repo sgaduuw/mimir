@@ -11,6 +11,11 @@ changes, not internal refactors. Categories: **Added**,
 
 ## [Unreleased]
 
+### Changed
+
+- Atom feed entries carry a `<summary>`: the opening prose of the message, skipping greetings, quotes, diffs and trailers, built the same way as the thread page's meta description excerpt. Only the newest 50 entries of a feed get one, because each is a read from the git mirror; the excerpt is cached per message for the feed window. A message that cannot be read costs its summary, never the feed. Entries were title-only before.
+- Atom entry IDs use the `SITE_BASE_URL` host as their RFC 4151 tag authority (`tag:ratatoskr.run,2026-12-11:lkml/18143676`) instead of the fixed word `mimir`, which named no domain. Every entry ID changes once, so feed readers that key on `<id>` show the current entries as new one time after the upgrade. A deployment without `SITE_BASE_URL` keeps `mimir`.
+
 ## [5.15.0], 2026-12-03
 
 ### Changed

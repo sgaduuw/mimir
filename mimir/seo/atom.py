@@ -18,17 +18,13 @@ avoid an import-time cycle.
 
 from datetime import UTC, datetime
 from time import time
+from urllib.parse import urlsplit
 from xml.etree.ElementTree import Element, SubElement, tostring
 
 from flask import Response, request
 
 from mimir.config import settings
 from mimir.dashboard import ArticleSummary
-
-# Tag-URI host portion (RFC 4151). Constant rather than the request
-# host so feed entry IDs stay stable across re-deployments and aren't
-# tied to whatever proxy the request came in through.
-_TAG_URI_AUTHORITY = "mimir"
 
 
 def atom_response(
@@ -43,6 +39,7 @@ def atom_response(
     canonical_inbox_by_article: dict[int, str] | None = None,
     entry_urls: dict[int, str],
     link_expires_at: int,
+    summaries: dict[int, str],
 ) -> Response:
     """Render an Atom 1.0 feed from a list of `ArticleSummary`. Uses
     stdlib ElementTree, no extra dep. Emits redacted authors via the
@@ -67,6 +64,10 @@ def atom_response(
         (e.date for e in entries if e.date), default=None
     ) or datetime.now(UTC)
     canonical_map = canonical_inbox_by_article or {}
+    # RFC 4151 wants a domain the publisher controls: the configured host,
+    # not the request's, so IDs do not follow whatever proxy served them.
+    # `mimir` only where no base URL is configured (local dev, tests).
+    tag_authority = urlsplit(settings.site_base_url).hostname or "mimir"
 
     feed = Element("feed", xmlns="http://www.w3.org/2005/Atom")
     SubElement(feed, "id").text = feed_id
@@ -88,8 +89,10 @@ def atom_response(
         canonical_inbox_name = canonical_map.get(a.id, inbox_name)
         SubElement(
             entry, "id"
-        ).text = f"tag:{_TAG_URI_AUTHORITY},{date_str}:{canonical_inbox_name}/{a.id}"
+        ).text = f"tag:{tag_authority},{date_str}:{canonical_inbox_name}/{a.id}"
         SubElement(entry, "title").text = a.subject or "(no subject)"
+        if summary := summaries.get(a.id):
+            SubElement(entry, "summary").text = summary
         if a.date is not None:
             SubElement(entry, "updated").text = a.date.strftime("%Y-%m-%dT%H:%M:%SZ")
         SubElement(
