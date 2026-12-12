@@ -140,9 +140,11 @@ def read_messages(
     matching `read_message`.
 
     Ceiling: the `IN (...)` is one bind parameter per id against
-    SQLite's ~32k limit. Every caller is bounded well below that by
-    `thread_view_render_cap`; a genuinely unbounded caller would need
-    chunking.
+    SQLite's ~32k limit. Every caller is bounded well below that, by
+    `thread_view_render_cap` or by the Atom summaries'
+    `SUMMARY_ENTRY_LIMIT` (which also relies on the error contract above
+    and catches what propagates); a genuinely unbounded caller would
+    need chunking.
     """
     if not message_ids:
         return {}

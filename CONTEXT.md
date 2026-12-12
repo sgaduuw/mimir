@@ -106,6 +106,13 @@ This locks in three invariants:
   ("metadata mirrors visible HTML, per sender") closes that gap
   without widening the scrape surface, the address was already
   reachable in one HTTP fetch of the message page.
+  The atom-feed `<summary>` is the one body-derived surface cached per
+  message, and it is kept for days, longer than the
+  MAINTAINERS-derived allowlist is stable. So its excerpt is built
+  with a redactor that hides every trailer address regardless of the
+  allowlist. `body_excerpt` drops trailer lines anyway, so the text
+  does not change, but a later allowlist removal can never find an
+  address frozen into a cached summary.
 
 The redaction is a **friction layer**, not a privacy guarantee. The
 same data is already public via lore.kernel.org, vger.kernel.org,
