@@ -362,9 +362,27 @@ def _entry_for(feed_xml: bytes, article_id: int):
     raise AssertionError(f"no entry for article {article_id}")
 
 
-def test_author_feed_entry_carries_body_excerpt_summary(client, tmp_path, inbox_name):
+def _count_reads(monkeypatch) -> list[int]:
+    """Spy on the blob reads `entry_summaries` makes."""
+    from mimir.seo import feed_summaries
+
+    calls: list[int] = []
+    real = feed_summaries.read_messages
+
+    def spy(session, inbox, message_ids):
+        calls.append(len(message_ids))
+        return real(session, inbox, message_ids)
+
+    monkeypatch.setattr(feed_summaries, "read_messages", spy)
+    return calls
+
+
+def test_author_feed_entry_carries_body_excerpt_summary(
+    client, tmp_path, inbox_name, monkeypatch
+):
     """The entry `<summary>` is the opening prose: no greeting, no
-    trailer (and so no trailer address), plain text."""
+    trailer (and so no trailer address), plain text. The second render
+    comes from the per-article cache, not another blob read."""
     aid, _url = _ingest_one_article(
         tmp_path,
         inbox_name,
@@ -376,18 +394,21 @@ def test_author_feed_entry_carries_body_excerpt_summary(client, tmp_path, inbox_
             b"Signed-off-by: Summary Person <summ-55@example.org>\n"
         ),
     )
+    reads = _count_reads(monkeypatch)
     r = client.get(f"/{inbox_name}/author/summ-55/feed.atom")
     assert r.status_code == 200
     entry, ns = _entry_for(r.data, aid)
     summary = entry.find("a:summary", ns)
     assert summary is not None
     assert summary.text == "This makes the frobnicator lockless on the read side."
+    assert reads == [1]
 
-    # Served again from the per-article cache, byte-identical.
-    assert client.get(f"/{inbox_name}/author/summ-55/feed.atom").data == r.data
+    again = client.get(f"/{inbox_name}/author/summ-55/feed.atom")
+    assert again.data == r.data
+    assert reads == [1], "second render re-read the blob instead of the cache"
 
 
-def test_entry_without_prose_has_no_summary(client, tmp_path, inbox_name):
+def test_entry_without_prose_has_no_summary(client, tmp_path, inbox_name, monkeypatch):
     aid, _url = _ingest_one_article(
         tmp_path,
         inbox_name,
@@ -395,14 +416,47 @@ def test_entry_without_prose_has_no_summary(client, tmp_path, inbox_name):
         author="Bare Patch <bare-66@example.org>",
         body=b"Signed-off-by: Bare Patch <bare-66@example.org>\n",
     )
+    reads = _count_reads(monkeypatch)
     r = client.get(f"/{inbox_name}/author/bare-66/feed.atom")
+    entry, ns = _entry_for(r.data, aid)
+    # Precondition: the body really was read and found empty.
+    assert reads == [1]
+    assert entry.find("a:summary", ns) is None
+    # The empty result is cached, so a bare patch is not re-read.
+    client.get(f"/{inbox_name}/author/bare-66/feed.atom")
+    assert reads == [1]
+
+
+def test_unreadable_body_costs_the_summary_not_the_feed(
+    client, tmp_path, inbox_name, monkeypatch
+):
+    from mimir.seo import feed_summaries
+
+    aid, _url = _ingest_one_article(
+        tmp_path,
+        inbox_name,
+        "broken-feed@example.com",
+        author="Broken Body <broken-88@example.org>",
+        body=b"Some prose that would have been the summary.\n",
+    )
+    calls = []
+
+    def boom(*args):
+        calls.append(args)
+        raise ValueError("unparseable")
+
+    monkeypatch.setattr(feed_summaries, "read_messages", boom)
+    r = client.get(f"/{inbox_name}/author/broken-88/feed.atom")
+    assert r.status_code == 200
+    assert len(calls) == 1
     entry, ns = _entry_for(r.data, aid)
     assert entry.find("a:summary", ns) is None
 
 
-def test_only_the_newest_entries_get_a_summary(monkeypatch):
-    """The cap bounds blob reads per cold render: entries past it are
-    never looked up at all."""
+def test_only_the_newest_rendered_entries_get_a_summary(monkeypatch):
+    """The cap bounds blob reads per cold render. It counts only entries
+    that will render (those with a link), and entries past it are never
+    looked up at all."""
     from datetime import UTC, datetime
 
     from mimir.dashboard import ArticleSummary
@@ -418,10 +472,11 @@ def test_only_the_newest_entries_get_a_summary(monkeypatch):
     )
     entries = [
         ArticleSummary(id=i, subject="s", author=None, date=datetime.now(UTC))
-        for i in (30, 20, 10)
+        for i in (40, 30, 20, 10)
     ]
+    links = {i: f"/x/{i}/t" for i in (30, 20, 10)}  # 40 will not render
     with SessionLocal() as s:
-        got = feed_summaries.entry_summaries(s, entries)
+        got = feed_summaries.entry_summaries(s, entries, links)
     assert asked == [["atom_summary:v1:30", "atom_summary:v1:20"]]
     assert got == {30: "cached", 20: "cached"}
 

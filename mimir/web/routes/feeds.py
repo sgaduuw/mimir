@@ -31,7 +31,7 @@ def inbox_feed(inbox_name: str):
     with SessionLocal() as session:
         inbox = _get_inbox_or_404(session, inbox_name)
         entries, entry_urls, canonical_names, expires_at = feed_data(session, inbox)
-        summaries = entry_summaries(session, entries)
+        summaries = entry_summaries(session, entries, entry_urls)
 
     base = _site_base() + "/"
     return atom_response(
@@ -62,7 +62,7 @@ def author_feed(inbox_name: str, sub: str):
         entries, entry_urls, canonical_names, expires_at = feed_data(
             session, inbox, author=sub
         )
-        summaries = entry_summaries(session, entries)
+        summaries = entry_summaries(session, entries, entry_urls)
 
     base = _site_base() + "/"
     sub_quoted = quote(sub, safe="")
@@ -96,7 +96,7 @@ def maintainer_feed(address: str):
         entries, entry_urls, canonical_names, expires_at = maintainer_feed_data(
             session, profile.address
         )
-        summaries = entry_summaries(session, entries)
+        summaries = entry_summaries(session, entries, entry_urls)
     name = _listing_name_filter(profile.name)
     if name == "unknown sender":
         name = profile.address
