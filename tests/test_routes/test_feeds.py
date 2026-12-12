@@ -349,3 +349,97 @@ def test_author_feed_too_short_substring_404s(client, inbox_name):
 
 
 # Per-reviewer page (`/<inbox>/reviewer/<address>`), slice 3 of #97.
+
+
+def _entry_for(feed_xml: bytes, article_id: int):
+    import xml.etree.ElementTree as ET
+
+    ns = {"a": "http://www.w3.org/2005/Atom"}
+    for entry in ET.fromstring(feed_xml).findall("a:entry", ns):
+        link = entry.find("a:link", ns).get("href")
+        if link.endswith(f"#m{article_id}"):
+            return entry, ns
+    raise AssertionError(f"no entry for article {article_id}")
+
+
+def test_author_feed_entry_carries_body_excerpt_summary(client, tmp_path, inbox_name):
+    """The entry `<summary>` is the opening prose: no greeting, no
+    trailer (and so no trailer address), plain text."""
+    aid, _url = _ingest_one_article(
+        tmp_path,
+        inbox_name,
+        "summary-feed@example.com",
+        subject="[PATCH] frob: go lockless",
+        author="Summary Person <summ-55@example.org>",
+        body=(
+            b"Hi all,\n\nThis makes the frobnicator lockless on the read side.\n\n"
+            b"Signed-off-by: Summary Person <summ-55@example.org>\n"
+        ),
+    )
+    r = client.get(f"/{inbox_name}/author/summ-55/feed.atom")
+    assert r.status_code == 200
+    entry, ns = _entry_for(r.data, aid)
+    summary = entry.find("a:summary", ns)
+    assert summary is not None
+    assert summary.text == "This makes the frobnicator lockless on the read side."
+
+    # Served again from the per-article cache, byte-identical.
+    assert client.get(f"/{inbox_name}/author/summ-55/feed.atom").data == r.data
+
+
+def test_entry_without_prose_has_no_summary(client, tmp_path, inbox_name):
+    aid, _url = _ingest_one_article(
+        tmp_path,
+        inbox_name,
+        "no-prose-feed@example.com",
+        author="Bare Patch <bare-66@example.org>",
+        body=b"Signed-off-by: Bare Patch <bare-66@example.org>\n",
+    )
+    r = client.get(f"/{inbox_name}/author/bare-66/feed.atom")
+    entry, ns = _entry_for(r.data, aid)
+    assert entry.find("a:summary", ns) is None
+
+
+def test_only_the_newest_entries_get_a_summary(monkeypatch):
+    """The cap bounds blob reads per cold render: entries past it are
+    never looked up at all."""
+    from datetime import UTC, datetime
+
+    from mimir.dashboard import ArticleSummary
+    from mimir.extensions import SessionLocal
+    from mimir.seo import feed_summaries
+
+    monkeypatch.setattr(feed_summaries, "SUMMARY_ENTRY_LIMIT", 2)
+    asked: list[list[str]] = []
+    monkeypatch.setattr(
+        feed_summaries.cache,
+        "get_many",
+        lambda keys: asked.append(keys) or {k: "cached" for k in keys},
+    )
+    entries = [
+        ArticleSummary(id=i, subject="s", author=None, date=datetime.now(UTC))
+        for i in (30, 20, 10)
+    ]
+    with SessionLocal() as s:
+        got = feed_summaries.entry_summaries(s, entries)
+    assert asked == [["atom_summary:v1:30", "atom_summary:v1:20"]]
+    assert got == {30: "cached", 20: "cached"}
+
+
+def test_entry_id_tag_authority_is_the_site_host(
+    client, tmp_path, inbox_name, monkeypatch
+):
+    """RFC 4151: the tag authority is a domain the publisher controls,
+    taken from SITE_BASE_URL rather than a fixed word."""
+    from mimir.config import settings
+
+    aid, _url = _ingest_one_article(
+        tmp_path,
+        inbox_name,
+        "tag-authority@example.com",
+        author="Tag Person <tag-77@example.org>",
+    )
+    monkeypatch.setattr(settings, "site_base_url", "https://archive.example.net")
+    r = client.get(f"/{inbox_name}/author/tag-77/feed.atom")
+    entry, ns = _entry_for(r.data, aid)
+    assert entry.find("a:id", ns).text.startswith("tag:archive.example.net,")
