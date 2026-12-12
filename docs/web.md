@@ -226,7 +226,8 @@ its page number and message anchor. Entry IDs stay stable when thread links chan
 They are RFC 4151 tag URIs whose authority is the `SITE_BASE_URL` host (`mimir`
 when no base URL is configured). The newest 50 entries of a feed carry a
 `<summary>` with the opening prose of the message, cached per message for the
-feed window; older entries, and messages with no opening prose, have only a title.
+feed window. Older entries, messages with no opening prose, and messages that
+cannot be read have only a title, as can entries a cold render had no time for.
 Unrepaired threads use the message page until their thread membership is complete.
 Feed destinations are cached for at most five minutes. Root repairs or removed
 inbox memberships can remain visible for that interval. Newly listed entries

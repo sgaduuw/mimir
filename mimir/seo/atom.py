@@ -16,6 +16,7 @@ Lazy-imports `mimir.web` display helpers inside the function body to
 avoid an import-time cycle.
 """
 
+import re
 from datetime import UTC, datetime
 from time import time
 from urllib.parse import urlsplit
@@ -25,6 +26,12 @@ from flask import Response, request
 
 from mimir.config import settings
 from mimir.dashboard import ArticleSummary
+
+# XML 1.0 forbids these anywhere in a document and ElementTree writes them
+# raw, so one ESC from pasted coloured terminal output in a subject or body
+# would make the whole feed unparseable. Markup never contains them, so
+# stripping the serialised document covers every text node at once.
+_XML_INVALID_RE = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
 
 
 def atom_response(
@@ -117,8 +124,8 @@ def atom_response(
             if author_email:
                 SubElement(author_el, "email").text = author_email
 
-    body = '<?xml version="1.0" encoding="utf-8"?>\n' + tostring(
-        feed, encoding="unicode"
+    body = '<?xml version="1.0" encoding="utf-8"?>\n' + _XML_INVALID_RE.sub(
+        "", tostring(feed, encoding="unicode")
     )
     response = Response(body, mimetype="application/atom+xml; charset=utf-8")
     # Downstream caches get only the link snapshot's remaining lifetime.

@@ -33,6 +33,7 @@ SUMMARY_ENTRY_LIMIT = 50
 # write is a broker RPC with a 5 s timeout, so a broker that accepts but
 # never answers would otherwise hold the request for 50 x 5 s. Past the
 # budget the rest render without a summary and fill on a later request.
+# It bounds the fan-out and the writes; a single inbox's read runs whole.
 _FILL_BUDGET_SEC = 2.0
 # An entry leaves every feed once it ages out of the feed window.
 _SUMMARY_TTL_SEC = FEED_WINDOW_DAYS * 86400

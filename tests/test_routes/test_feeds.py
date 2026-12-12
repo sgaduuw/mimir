@@ -498,3 +498,31 @@ def test_entry_id_tag_authority_is_the_site_host(
     r = client.get(f"/{inbox_name}/author/tag-77/feed.atom")
     entry, ns = _entry_for(r.data, aid)
     assert entry.find("a:id", ns).text.startswith("tag:archive.example.net,")
+
+
+def test_control_characters_never_break_the_feed_xml(client, tmp_path, inbox_name):
+    """XML 1.0 forbids C0 controls other than tab, LF and CR. An ESC from
+    pasted coloured build output in the body (the summary) and a control
+    character decoded from an encoded-word subject (the title) must not
+    make the whole feed unparseable."""
+    import xml.etree.ElementTree as ET
+
+    aid, _url = _ingest_one_article(
+        tmp_path,
+        inbox_name,
+        "control-chars@example.com",
+        subject="=?utf-8?q?bad=01subj?=",
+        author="Control Person <ctrl-99@example.org>",
+        body=b"The build fails with \x1b[31merror\x1b[0m on arm64.\n",
+    )
+    r = client.get(f"/{inbox_name}/author/ctrl-99/feed.atom")
+    # Both controls survive parsing into the stored subject and the body
+    # excerpt; only the serialiser's strip keeps them out (seen red without it).
+    assert b"\x01" not in r.data and b"\x1b" not in r.data
+    ET.fromstring(r.data)  # raises on an invalid character
+    entry, ns = _entry_for(r.data, aid)
+    assert entry.find("a:title", ns).text == "badsubj"
+    assert (
+        entry.find("a:summary", ns).text
+        == "The build fails with [31merror[0m on arm64."
+    )
