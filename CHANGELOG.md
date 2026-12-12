@@ -11,6 +11,8 @@ changes, not internal refactors. Categories: **Added**,
 
 ## [Unreleased]
 
+## [5.16.0], 2026-12-12
+
 ### Changed
 
 - Atom feed entries carry a `<summary>`: the opening prose of the message, skipping greetings, quotes, diffs and trailers, built the same way as the thread page's meta description excerpt. Only the newest 50 entries of a feed get one, because each is a read from the git mirror; the excerpt is cached per message for the feed window. A message that cannot be read costs its summary, never the feed. Entries were title-only before.
@@ -7057,7 +7059,7 @@ indexer line (post-rewrite from the early NNTP/mongo prototype).
 - `git clone` argv hardened against manifest-driven injection.
 - Pinned CDN assets with SRI hashes.
 
-[Unreleased]: https://github.com/sgaduuw/mimir/compare/v5.15.0...HEAD
+[Unreleased]: https://github.com/sgaduuw/mimir/compare/v5.16.0...HEAD
 [3.11.1]: https://github.com/sgaduuw/mimir/releases/tag/v3.11.1
 [3.11.0]: https://github.com/sgaduuw/mimir/releases/tag/v3.11.0
 [3.10.1]: https://github.com/sgaduuw/mimir/releases/tag/v3.10.1

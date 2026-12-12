@@ -223,6 +223,10 @@ its canonical message URL; a wrong date or an unknown list still returns 404.
 
 Atom entry links name the canonical thread page containing the message, including
 its page number and message anchor. Entry IDs stay stable when thread links change.
+They are RFC 4151 tag URIs whose authority is the `SITE_BASE_URL` host (`mimir`
+when no base URL is configured). The newest 50 entries of a feed carry a
+`<summary>` with the opening prose of the message, cached per message for the
+feed window; older entries, and messages with no opening prose, have only a title.
 Unrepaired threads use the message page until their thread membership is complete.
 Feed destinations are cached for at most five minutes. Root repairs or removed
 inbox memberships can remain visible for that interval. Newly listed entries
