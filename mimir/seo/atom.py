@@ -27,14 +27,6 @@ from mimir.config import settings
 from mimir.dashboard import ArticleSummary
 
 
-def _tag_authority() -> str:
-    """RFC 4151 wants a domain the publisher controls. The configured
-    `SITE_BASE_URL` host, not the request host, so entry IDs stay stable
-    and are not tied to whatever proxy the request came in through.
-    `mimir` only where no base URL is configured (local dev, tests)."""
-    return urlsplit(settings.site_base_url).hostname or "mimir"
-
-
 def atom_response(
     *,
     feed_id: str,
@@ -47,7 +39,7 @@ def atom_response(
     canonical_inbox_by_article: dict[int, str] | None = None,
     entry_urls: dict[int, str],
     link_expires_at: int,
-    summaries: dict[int, str] | None = None,
+    summaries: dict[int, str],
 ) -> Response:
     """Render an Atom 1.0 feed from a list of `ArticleSummary`. Uses
     stdlib ElementTree, no extra dep. Emits redacted authors via the
@@ -72,8 +64,10 @@ def atom_response(
         (e.date for e in entries if e.date), default=None
     ) or datetime.now(UTC)
     canonical_map = canonical_inbox_by_article or {}
-    summary_map = summaries or {}
-    tag_authority = _tag_authority()
+    # RFC 4151 wants a domain the publisher controls: the configured host,
+    # not the request's, so IDs do not follow whatever proxy served them.
+    # `mimir` only where no base URL is configured (local dev, tests).
+    tag_authority = urlsplit(settings.site_base_url).hostname or "mimir"
 
     feed = Element("feed", xmlns="http://www.w3.org/2005/Atom")
     SubElement(feed, "id").text = feed_id
@@ -97,7 +91,7 @@ def atom_response(
             entry, "id"
         ).text = f"tag:{tag_authority},{date_str}:{canonical_inbox_name}/{a.id}"
         SubElement(entry, "title").text = a.subject or "(no subject)"
-        if summary := summary_map.get(a.id):
+        if summary := summaries.get(a.id):
             SubElement(entry, "summary").text = summary
         if a.date is not None:
             SubElement(entry, "updated").text = a.date.strftime("%Y-%m-%dT%H:%M:%SZ")

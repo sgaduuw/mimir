@@ -53,12 +53,12 @@ def entry_summaries(session: Session, entries: list[ArticleSummary]) -> dict[int
         .where(Article.id.in_(missing))
         .order_by(ArticleList.inbox_id)
     ).all()
-    by_inbox: dict[int, dict[str, int]] = {}
-    placed: set[int] = set()
+    first: dict[int, tuple[str, int]] = {}
     for aid, message_id, inbox_id in rows:
-        if aid not in placed:
-            placed.add(aid)
-            by_inbox.setdefault(inbox_id, {})[message_id] = aid
+        first.setdefault(aid, (message_id, inbox_id))
+    by_inbox: dict[int, dict[str, int]] = {}
+    for aid, (message_id, inbox_id) in first.items():
+        by_inbox.setdefault(inbox_id, {})[message_id] = aid
 
     for inbox_id, ids in by_inbox.items():
         parsed = read_messages(session, session.get(Inbox, inbox_id), list(ids))
