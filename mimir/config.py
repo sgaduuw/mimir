@@ -836,6 +836,22 @@ class Settings(BaseSettings):
     # worker count; the other buckets are shared by all workers (#1026).
     web_workers: int = Field(default=1, ge=1, validation_alias="WORKERS")
 
+    # Operator-defined request classes (`mimir admin traffic`, see
+    # mimir/web/traffic_gate.py). A crawler that presents as a browser and
+    # spreads over thousands of addresses is invisible to per-IP limits and
+    # to the crawler budget above, which keys on a declared User-Agent; a
+    # rule names it by its request headers instead and caps the whole class
+    # host-wide. Off by default, so a deploy changes nothing until enabled.
+    traffic_rules_enabled: bool = False
+    # How often each web worker re-reads the rules table, in seconds. An
+    # edit takes effect within this long; the read is one small SELECT.
+    traffic_rules_refresh_sec: int = Field(default=30, ge=1)
+    # Fixed bucket slots in the shared rules file. Rules come and go at
+    # runtime while the file layout must not, so the slot count is fixed
+    # here and every rule holds one. Read by the broker (slot allocation)
+    # and the web tier (layout), so set it on both or neither.
+    traffic_rule_slots: int = Field(default=16, ge=1, le=256)
+
     @field_validator("crawler_ua_budgets", "crawler_ua_markers")
     @classmethod
     def _validate_crawler_bucket_names(cls, v):

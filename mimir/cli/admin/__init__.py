@@ -37,3 +37,4 @@ from mimir.cli.admin import canonicals as _canonicals  # noqa: F401, E402
 from mimir.cli.admin import failures as _failures  # noqa: F401, E402
 from mimir.cli.admin import inbox as _inbox  # noqa: F401, E402
 from mimir.cli.admin import robots as _robots  # noqa: F401, E402
+from mimir.cli.admin import traffic as _traffic  # noqa: F401, E402

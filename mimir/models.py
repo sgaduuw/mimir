@@ -635,6 +635,47 @@ class RobotsRule(Base):
     )
 
 
+class TrafficRule(Base):
+    """One operator-defined request class (`mimir admin traffic`), applied
+    by `mimir.web.traffic_gate` to requests that present as browsers.
+
+    Every match column is optional and the set ones are ANDed; a rule with
+    none is refused by `mimir.traffic_rules.validate_rule`. Matching is
+    equality or substring only, never a regex, because every value is
+    compared against attacker-chosen header text.
+
+    `slot` is the rule's fixed bucket in the shared rules file: the file
+    layout is fixed by `TRAFFIC_RULE_SLOTS` and must not change as rules
+    come and go. Times are Unix seconds (UTC by definition), which keeps
+    the lifecycle arithmetic in `mimir.traffic_rules.rule_state` free of
+    timezone handling.
+    """
+
+    __tablename__ = "traffic_rules"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String, unique=True)
+    slot: Mapped[int] = mapped_column(unique=True)
+    enabled: Mapped[bool] = mapped_column(default=True)
+    # observe | budget | deny
+    mode: Mapped[str] = mapped_column(String)
+    per_minute: Mapped[int | None] = mapped_column(nullable=True)
+    ua_exact: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    ua_contains: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    accept_language: Mapped[str | None] = mapped_column(String, nullable=True)
+    sec_fetch_site: Mapped[str | None] = mapped_column(String, nullable=True)
+    sec_fetch_mode: Mapped[str | None] = mapped_column(String, nullable=True)
+    sec_fetch_dest: Mapped[str | None] = mapped_column(String, nullable=True)
+    # absent | present | NULL (either)
+    referrer: Mapped[str | None] = mapped_column(String, nullable=True)
+    path_prefix: Mapped[str | None] = mapped_column(String, nullable=True)
+    path_not: Mapped[str | None] = mapped_column(String, nullable=True)
+    disable_at: Mapped[int | None] = mapped_column(nullable=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[int] = mapped_column()
+    updated_at: Mapped[int] = mapped_column()
+
+
 class ParseFailure(Base):
     """One row per (inbox, epoch, commit_sha) whose `m` blob couldn't
     be parsed. Persisted so the operator can enumerate them and replay

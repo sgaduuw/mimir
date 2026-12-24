@@ -267,6 +267,26 @@ def _host_boot_id() -> str:
     return boot
 
 
+def shared_file_path(s: Settings, stem: str, digest: str) -> str:
+    """Where a gate's shared bucket file lives. Raises OSError when the
+    configured directory cannot be trusted. Every gate names its file
+    here, so the clock-domain and isolation rules cannot drift apart."""
+    if s.crawler_budget_shared_dir is not None:
+        path = s.crawler_budget_shared_dir
+        if not os.path.isabs(path):
+            raise OSError("shared crawler budget directory must be absolute")
+        boot = _host_boot_id()
+        # v1 identifies this storage/algorithm contract; boot scopes
+        # monotonic stamps even if /run was accidentally disk-backed.
+        return os.path.join(path, f"{stem}-v1-{boot}-{digest}")
+    # Preserve per-master/PID-namespace isolation by default.
+    try:
+        pidns = os.stat("/proc/self/ns/pid").st_ino
+    except OSError:
+        pidns = 0
+    return os.path.join(shared_dir(), f"{stem}-{pidns}-{os.getppid()}-{digest}")
+
+
 class _Shared:
     """The fixed buckets' state in one mmap. With a path, every process
     opening the same file shares it; without, it is private to this
@@ -487,28 +507,7 @@ class CrawlerBudget:
         try:
             if s.crawler_budget_per_minute > 0:
                 digest = hashlib.sha256(repr(layout).encode()).hexdigest()[:12]
-                if s.crawler_budget_shared_dir is not None:
-                    path = s.crawler_budget_shared_dir
-                    if not os.path.isabs(path):
-                        raise OSError(
-                            "shared crawler budget directory must be absolute"
-                        )
-                    boot = _host_boot_id()
-                    # v1 identifies this storage/algorithm contract; boot scopes
-                    # monotonic stamps even if /run was accidentally disk-backed.
-                    path = os.path.join(
-                        path, f"mimir-crawler-budget-v1-{boot}-{digest}"
-                    )
-                else:
-                    # Preserve per-master/PID-namespace isolation by default.
-                    try:
-                        pidns = os.stat("/proc/self/ns/pid").st_ino
-                    except OSError:
-                        pidns = 0
-                    path = os.path.join(
-                        shared_dir(),
-                        f"mimir-crawler-budget-{pidns}-{os.getppid()}-{digest}",
-                    )
+                path = shared_file_path(s, "mimir-crawler-budget", digest)
             return build(path)
         except OSError as exc:
             # The gate is built at import in every process, so a missing

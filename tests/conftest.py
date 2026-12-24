@@ -304,6 +304,7 @@ def _reset_db():
         MainlineState,
         ParseFailure,
         Subsystem,
+        TrafficRule,
     )
 
     with SessionLocal() as s:
@@ -327,6 +328,7 @@ def _reset_db():
         # Subsystem cascades to subsystem_paths + subsystem_maintainers
         # via ON DELETE CASCADE (FKs declared on the child tables).
         s.execute(delete(Subsystem))
+        s.execute(delete(TrafficRule))
         s.commit()
 
     # Re-seed robots_rules to migration defaults so tests that mutate

@@ -493,6 +493,39 @@ class RobotsResetRequest(_BrokerRequest):
     timeout: ClassVar[float] = 60.0
 
 
+class TrafficAddRequest(_BrokerRequest):
+    """Insert one traffic_rules row. `fields` is checked whole by
+    `mimir.traffic_rules.validate_rule`, the one validator add and
+    update share; the wire bounds only its size."""
+
+    op: Literal["traffic_add"] = "traffic_add"
+    timeout: ClassVar[float] = 60.0
+    name: str = Field(min_length=1, max_length=40)
+    fields: dict[str, Any] = Field(max_length=32)
+
+
+class TrafficUpdateRequest(_BrokerRequest):
+    """Change fields of one traffic_rules row; a None value clears it."""
+
+    op: Literal["traffic_update"] = "traffic_update"
+    timeout: ClassVar[float] = 60.0
+    name: str = Field(min_length=1, max_length=40)
+    changes: dict[str, Any] = Field(max_length=32)
+
+
+class TrafficRemoveRequest(_BrokerRequest):
+    op: Literal["traffic_remove"] = "traffic_remove"
+    timeout: ClassVar[float] = 60.0
+    name: str = Field(min_length=1, max_length=40)
+
+
+class TrafficPruneRequest(_BrokerRequest):
+    """Delete every rule past its retention window."""
+
+    op: Literal["traffic_prune"] = "traffic_prune"
+    timeout: ClassVar[float] = 60.0
+
+
 class VacuumRequest(_BrokerRequest):
     """Run `VACUUM` (+ WAL checkpoint) on the broker. Holds the
     SQLite exclusive lock for the duration; cache writes from the
@@ -638,6 +671,10 @@ Request = (
     | RobotsUpdateRequest
     | RobotsRemoveRequest
     | RobotsResetRequest
+    | TrafficAddRequest
+    | TrafficUpdateRequest
+    | TrafficRemoveRequest
+    | TrafficPruneRequest
     | WarmInboxRequest
     | WarmSubsystemRequest
     | WarmGlobalRequest
