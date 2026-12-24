@@ -254,28 +254,39 @@ class TrafficGate:
         if self._clock() >= self._next_refresh:
             self._refresh()
         ua = user_agent or ""
-        rule = next((r for r in self._rules if r.matches(ua, headers, path)), None)
-        if rule is None:
-            return None
-        if rule.mode == "observe":
-            return rule.name, OBSERVED
-        if rule.mode == "deny":
-            return rule.name, DENIED
+        for rule in self._rules:
+            if not rule.matches(ua, headers, path):
+                continue
+            if rule.mode == "observe":
+                return rule.name, OBSERVED
+            if rule.mode == "deny":
+                return rule.name, DENIED
+            action = self._charge(rule)
+            if action is not None:
+                return rule.name, action
+        return None
+
+    def _charge(self, rule: _Rule) -> str | None:
+        """ADMITTED or REFUSED from the rule's bucket; None when this
+        worker's copy of the rule turns out to be stale."""
         with self._lock:
             bucket = self._buckets.get(rule.slot)
             if bucket is None:
-                return rule.name, OBSERVED
+                return OBSERVED
             shared = self._shared
             assert shared is not None
             with shared.lock():
                 if _SLOT.unpack_from(shared.mem, _tag(rule.slot)) != rule.owner:
-                    # Another worker already gave this slot to a newer rule:
-                    # ours is stale, so charge nothing and re-read now.
+                    # Another worker already gave this slot to a newer rule,
+                    # so ours was removed. Forget it here (charge nothing,
+                    # let later rules match) and re-read on the next request.
+                    # Dropping the rule makes that happen once, so a failing
+                    # read still costs one per refresh period.
+                    self._rules = [r for r in self._rules if r is not rule]
                     self._next_refresh = float("-inf")
                     return None
-                now = self._clock()
-                bucket.refill(now)
+                bucket.refill(self._clock())
                 if not bucket.has_token():
-                    return rule.name, REFUSED
+                    return REFUSED
                 bucket.take()
-        return rule.name, ADMITTED
+        return ADMITTED

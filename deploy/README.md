@@ -430,8 +430,9 @@ mimir admin traffic update night-shape --lifetime 7d     # re-arm from now
 mimir admin traffic disable night-shape
 ```
 
-Set fields are ANDed and compared as exact values (`--ua-contains` and the
-path options as substring and prefix); there are no regexes. The first
+Set fields are ANDed and compared as exact values (`Sec-Fetch-*` ignoring
+case, `--ua-contains` and the path options as substring and prefix); there are
+no regexes. The first
 matching rule in creation order wins. A new rule observes, so start there and
 read the access log's `rule` and `rule_action` fields before budgeting or
 denying. A budget is one bucket shared by every web worker on the host through

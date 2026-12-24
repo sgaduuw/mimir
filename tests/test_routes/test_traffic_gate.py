@@ -347,9 +347,49 @@ def test_stale_worker_charges_nothing_into_a_reused_slot(tmp_path):
     a._next_refresh = float("inf")  # a has not reached its refresh yet
     assert a.check(UA, NAV, "/") is None  # stale: no verdict, no charge
     assert b._buckets[0].tokens == b._buckets[0].capacity
-    assert a._next_refresh == float("-inf")  # a re-reads on its next request
+    assert a._next_refresh <= clock.now  # a re-reads on its next request
     a.rows["rows"] = y  # what that re-read finds in the real table
     for _ in range(10):
         assert a.check(UA, NAV, "/") is None  # X's class matches no rule now
     assert b.check(UA, {}, "/y/p") == ("y", ADMITTED)
     assert b._buckets[0].tokens >= b._buckets[0].capacity - 1
+
+
+def _stale_pair(tmp_path, extra=()):
+    path = str(tmp_path / "rules")
+    clock = Clock()
+    x = [_row(1, "x", 0, mode="budget", per_minute=60, sec_fetch_site="none"), *extra]
+    a, b = _gate(x, clock, path), _gate(x, clock, path)
+    a.check(UA, NAV, "/")
+    b.rows["rows"] = [
+        _row(2, "y", 0, mode="budget", per_minute=60, path_prefix="/y/"),
+        *extra,
+    ]
+    b._refresh()
+    a._next_refresh = clock.now + 30  # a is inside its refresh period
+    return a, clock
+
+
+def test_failing_refresh_is_not_retried_on_every_stale_request(tmp_path):
+    a, _ = _stale_pair(tmp_path)
+    calls = 0
+
+    def broken():
+        nonlocal calls
+        calls += 1
+        raise RuntimeError("table unreadable")
+
+    a._loader = broken
+    for _ in range(20):
+        a.check(UA, NAV, "/")
+    # Precondition met (the stale path brought one read forward), and a
+    # failing read still costs one per period, not one per request.
+    assert calls == 1
+
+
+def test_stale_budget_rule_does_not_hide_a_later_deny(tmp_path):
+    z = _row(3, "z", 1, mode="deny", sec_fetch_mode="navigate")
+    a, _ = _stale_pair(tmp_path, extra=(z,))
+    assert a._rules[0].name == "x" and a._rules[1].matches(UA, NAV, "/")
+    a._loader = lambda: (_ for _ in ()).throw(RuntimeError("down"))
+    assert a.check(UA, NAV, "/") == ("z", DENIED)

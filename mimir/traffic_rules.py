@@ -145,6 +145,8 @@ def validate_rule(fields: dict[str, Any]) -> dict[str, Any]:
     # Every path starts with "/", so that prefix constrains nothing.
     if out["path_prefix"] == "/":
         out["path_prefix"] = None
+    if out["path_not"] == "/":
+        raise TrafficRuleValidationError("path_not '/' excludes every path")
     if out["referrer"] is not None and out["referrer"] not in REFERRER_VALUES:
         raise TrafficRuleValidationError(
             f"referrer must be one of {REFERRER_VALUES}, got {out['referrer']!r}"

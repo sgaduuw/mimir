@@ -232,3 +232,8 @@ def test_remove_then_add_same_second_gets_a_new_owner_tag():
         second["created_at"],
     )
     assert first["id"] != second["id"]
+
+
+def test_path_not_root_is_refused():
+    with pytest.raises(tr.TrafficRuleValidationError, match="excludes every path"):
+        tr.validate_rule(_fields(path_not="/"))
