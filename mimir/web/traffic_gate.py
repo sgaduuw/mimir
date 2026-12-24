@@ -267,12 +267,13 @@ class TrafficGate:
         return None
 
     def _charge(self, rule: _Rule) -> str | None:
-        """ADMITTED or REFUSED from the rule's bucket; None when this
-        worker's copy of the rule turns out to be stale."""
+        """ADMITTED or REFUSED from the rule's bucket; None when the rule
+        has no bucket here (out of range, warned at install) or this
+        worker's copy turns out to be stale, so later rules still match."""
         with self._lock:
             bucket = self._buckets.get(rule.slot)
             if bucket is None:
-                return OBSERVED
+                return None
             shared = self._shared
             assert shared is not None
             with shared.lock():
@@ -282,8 +283,11 @@ class TrafficGate:
                     # let later rules match) and re-read on the next request.
                     # Dropping the rule makes that happen once, so a failing
                     # read still costs one per refresh period.
-                    self._rules = [r for r in self._rules if r is not rule]
-                    self._next_refresh = float("-inf")
+                    # A request that iterated an older list may arrive after
+                    # a refresh already replaced it: nothing to do then.
+                    if rule in self._rules:
+                        self._rules = [r for r in self._rules if r is not rule]
+                        self._next_refresh = float("-inf")
                     return None
                 bucket.refill(self._clock())
                 if not bucket.has_token():

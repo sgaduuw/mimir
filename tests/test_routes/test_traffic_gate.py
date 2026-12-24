@@ -12,6 +12,7 @@ import pytest
 
 from mimir import traffic_rules as tr
 from mimir.config import Settings
+from mimir.traffic_rules import SLOTS
 from mimir.web import crawler_budget, hooks
 from mimir.web.crawler_budget import CrawlerBudget
 from mimir.web.traffic_gate import (
@@ -393,3 +394,28 @@ def test_stale_budget_rule_does_not_hide_a_later_deny(tmp_path):
     assert a._rules[0].name == "x" and a._rules[1].matches(UA, NAV, "/")
     a._loader = lambda: (_ for _ in ()).throw(RuntimeError("down"))
     assert a.check(UA, NAV, "/") == ("z", DENIED)
+
+
+def test_unbudgeted_rule_does_not_hide_a_later_deny(tmp_path, caplog):
+    rows = [
+        _row(1, "x", SLOTS + 5, mode="budget", per_minute=60, sec_fetch_site="none"),
+        _row(3, "z", 1, mode="deny", sec_fetch_mode="navigate"),
+    ]
+    gate = _gate(rows, path=str(tmp_path / "r"))
+    with caplog.at_level(logging.WARNING, "mimir.web.traffic_gate"):
+        assert gate.check(UA, NAV, "/") == ("z", DENIED)
+    assert any("not budgeted" in r.getMessage() for r in caplog.records)
+
+
+def test_stale_charge_after_install_keeps_the_new_set(tmp_path):
+    a, _ = _stale_pair(tmp_path)
+    old = a._rules[0]
+    a._loader = lambda: [
+        _Rule.from_row(_row(2, "y", 0, mode="budget", per_minute=60, path_prefix="/y/"))
+    ]
+    a._refresh()
+    new, due = list(a._rules), a._next_refresh
+    assert old not in new  # precondition: the in-flight copy is gone
+    assert a._charge(old) is None
+    assert a._rules == new
+    assert a._next_refresh == due  # no extra re-read forced
