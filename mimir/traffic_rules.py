@@ -27,6 +27,10 @@ from mimir.models import TrafficRule
 # promote to Settings when someone wants to tune them.
 DEFAULT_LIFETIME_SEC = 7 * 86_400
 RETAIN_SEC = 7 * 86_400
+# Fixed bucket slots in the web tier's shared rules file, and the most
+# rules the table holds. A constant, not a setting: the broker allocates
+# slots and the web tier sizes the file, and two settings could disagree.
+SLOTS = 16
 
 MODES = ("observe", "budget", "deny")
 REFERRER_VALUES = ("absent", "present")
@@ -123,11 +127,13 @@ def validate_rule(fields: dict[str, Any]) -> dict[str, Any]:
 
     out["ua_exact"] = _string_list("ua_exact", out["ua_exact"])
     out["ua_contains"] = _string_list("ua_contains", out["ua_contains"])
+    for field in ("sec_fetch_site", "sec_fetch_mode", "sec_fetch_dest"):
+        # Sec-Fetch values are lowercase tokens; store them so, and the gate
+        # compares the header lowered.
+        if out[field] is not None:
+            out[field] = _string(field, out[field], _MAX_VALUE).lower()
     for field in (
         "accept_language",
-        "sec_fetch_site",
-        "sec_fetch_mode",
-        "sec_fetch_dest",
         "path_prefix",
         "path_not",
     ):
@@ -136,6 +142,9 @@ def validate_rule(fields: dict[str, Any]) -> dict[str, Any]:
     for field in ("path_prefix", "path_not"):
         if out[field] is not None and not out[field].startswith("/"):
             raise TrafficRuleValidationError(f"{field} must start with '/'")
+    # Every path starts with "/", so that prefix constrains nothing.
+    if out["path_prefix"] == "/":
+        out["path_prefix"] = None
     if out["referrer"] is not None and out["referrer"] not in REFERRER_VALUES:
         raise TrafficRuleValidationError(
             f"referrer must be one of {REFERRER_VALUES}, got {out['referrer']!r}"
@@ -179,7 +188,8 @@ def validate_rule(fields: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def rule_to_dict(rule: TrafficRule) -> dict[str, Any]:
+def rule_to_dict(rule: Any) -> dict[str, Any]:
+    """An ORM row or a Core Row (inside a writer closure) as a plain dict."""
     return {
         "id": rule.id,
         "name": rule.name,
@@ -201,13 +211,13 @@ def get_rule(session: Session, name: str) -> TrafficRule | None:
     ).scalar_one_or_none()
 
 
-def _free_slot(conn, slots: int) -> int:
+def _free_slot(conn) -> int:
     used = set(conn.execute(select(TrafficRule.slot)).scalars())
-    for slot in range(slots):
+    for slot in range(SLOTS):
         if slot not in used:
             return slot
     raise TrafficRuleValidationError(
-        f"all {slots} slots are in use (TRAFFIC_RULE_SLOTS); remove a rule first"
+        f"all {SLOTS} rule slots are in use; remove a rule first"
     )
 
 
@@ -215,7 +225,6 @@ def add_rule(name: str, fields: dict[str, Any], *, now: int | None = None) -> di
     """Insert one rule. `disable_at` defaults to one lifetime from now;
     pass `disable_at=None` explicitly in `fields` for no limit."""
     from mimir.broker.writes import submit_write
-    from mimir.config import settings
 
     name = validate_name(name)
     now = int(time.time()) if now is None else now
@@ -228,14 +237,14 @@ def add_rule(name: str, fields: dict[str, Any], *, now: int | None = None) -> di
             raise TrafficRuleValidationError(
                 f"rule {name!r} already exists; use update"
             )
-        slot = _free_slot(conn, settings.traffic_rule_slots)
+        slot = _free_slot(conn)
         conn.execute(
             sqlite_insert(TrafficRule).values(
                 name=name, slot=slot, created_at=now, updated_at=now, **clean
             )
         )
         row = conn.execute(select(TrafficRule).where(TrafficRule.name == name)).one()
-        return _row_dict(row)
+        return rule_to_dict(row)
 
     return submit_write(f"traffic:add:{name}", _fn, timeout=30)
 
@@ -257,6 +266,10 @@ def update_rule(name: str, changes: dict[str, Any], *, now: int | None = None) -
             raise TrafficRuleNotFound(f"no rule named {name!r}")
         merged = {f: getattr(row, f) for f in FIELDS}
         merged.update(changes)
+        # Leaving budget mode drops its rate, so `--mode deny` after a
+        # budget works without also clearing per_minute by hand.
+        if merged["mode"] != "budget" and "per_minute" not in changes:
+            merged["per_minute"] = None
         clean = validate_rule(merged)
         conn.execute(
             TrafficRule.__table__.update()
@@ -264,7 +277,7 @@ def update_rule(name: str, changes: dict[str, Any], *, now: int | None = None) -
             .values(updated_at=now, **clean)
         )
         row = conn.execute(select(TrafficRule).where(TrafficRule.name == name)).one()
-        return _row_dict(row)
+        return rule_to_dict(row)
 
     return submit_write(f"traffic:update:{name}", _fn, timeout=30)
 
@@ -286,7 +299,7 @@ def prune(*, now: int | None = None) -> list[str]:
     """Remove every rule `rule_state` calls `due`; return their names.
     Decided in Python by `rule_state`, not by a parallel SQL predicate,
     so the listing and the removal can never disagree. The table holds
-    at most `TRAFFIC_RULE_SLOTS` rows."""
+    at most `SLOTS` rows."""
     from mimir.broker.writes import submit_write
 
     now = int(time.time()) if now is None else now
@@ -301,15 +314,3 @@ def prune(*, now: int | None = None) -> list[str]:
         return sorted(r.name for r in due)
 
     return submit_write("traffic:prune", _fn, timeout=30)
-
-
-def _row_dict(row) -> dict[str, Any]:
-    # A Core Row from inside a writer closure: same keys as rule_to_dict.
-    return {
-        "id": row.id,
-        "name": row.name,
-        "slot": row.slot,
-        **{f: getattr(row, f) for f in FIELDS},
-        "created_at": row.created_at,
-        "updated_at": row.updated_at,
-    }

@@ -104,9 +104,7 @@ def test_add_no_expiry_and_duplicate_name():
 
 
 def test_add_refuses_when_slots_exhausted(monkeypatch):
-    from mimir.config import settings
-
-    monkeypatch.setattr(settings, "traffic_rule_slots", 2)
+    monkeypatch.setattr(tr, "SLOTS", 2)
     tr.add_rule("one", _fields(), now=NOW)
     tr.add_rule("two", _fields(), now=NOW)
     with pytest.raises(tr.TrafficRuleValidationError, match="slots are in use"):
@@ -199,3 +197,38 @@ def test_cli_lifetime_and_errors():
     assert r.exit_code != 0 and "budget mode needs per_minute" in r.output
     r = _cli("remove", "ghost")
     assert r.exit_code != 0 and "no rule named 'ghost'" in r.output
+
+
+# ----- found in review (red against the first cut) -----------------------
+
+
+def test_leaving_budget_mode_drops_the_rate():
+    # The documented escalation: budget, then deny, then back to observe.
+    tr.add_rule("esc", _fields(mode="budget", per_minute=120), now=NOW)
+    assert tr.update_rule("esc", {"mode": "deny"}, now=NOW)["per_minute"] is None
+    out = tr.update_rule("esc", {"mode": "budget", "per_minute": 5}, now=NOW)
+    assert out["per_minute"] == 5
+    # An explicit rate with a non-budget mode is still refused.
+    with pytest.raises(tr.TrafficRuleValidationError, match="budget mode only"):
+        tr.update_rule("esc", {"mode": "observe", "per_minute": 5}, now=NOW)
+
+
+def test_path_prefix_root_is_no_constraint():
+    with pytest.raises(tr.TrafficRuleValidationError, match="at least one"):
+        tr.validate_rule({"mode": "deny", "path_prefix": "/"})
+
+
+def test_sec_fetch_values_are_stored_lowercase():
+    assert tr.validate_rule(_fields(sec_fetch_site="NONE"))["sec_fetch_site"] == "none"
+
+
+def test_remove_then_add_same_second_gets_a_new_owner_tag():
+    first = tr.add_rule("x", _fields(mode="budget", per_minute=6), now=NOW)
+    tr.remove_rule("x")
+    second = tr.add_rule("y", _fields(mode="budget", per_minute=6), now=NOW)
+    # Precondition: same slot and same second, so only the id can differ.
+    assert (first["slot"], first["created_at"]) == (
+        second["slot"],
+        second["created_at"],
+    )
+    assert first["id"] != second["id"]

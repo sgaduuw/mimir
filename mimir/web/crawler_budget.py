@@ -528,7 +528,28 @@ class CrawlerBudget:
         """The bucket key for a crawler request, None for anything else:
         the dict key of a listed crawler, else the lowercased product
         token. Total 0 is the master switch, so nothing is a crawler."""
-        if self._total <= 0 or not user_agent:
+        if self._total <= 0:
+            return None
+        return self.classify(user_agent)
+
+    def owns(
+        self,
+        user_agent: str | None,
+        sec_fetch_site: str | None,
+        referer: str | None,
+    ) -> bool:
+        """Whether this request belongs to the crawler gate: a declared
+        crawler whatever the budget switch says, or the header bucket's
+        case while that bucket is on. Request classes take what it does
+        not own, so no request is charged by both."""
+        return self.classify(user_agent) is not None or bool(
+            self._impossible and impossible_headers(sec_fetch_site, referer)
+        )
+
+    def classify(self, user_agent: str | None) -> str | None:
+        """`crawler_key` without the master switch: does the UA declare
+        a crawler at all."""
+        if not user_agent:
             return None
         user_agent = user_agent[:UA_CLASSIFY_MAX]
         ua = user_agent.lower()

@@ -8,10 +8,11 @@ gate observes, caps (429) or refuses (403) the whole class, host-wide.
 
 Each worker keeps a compiled copy of the rules and re-reads the table
 every `TRAFFIC_RULES_REFRESH_SEC`; a failed read keeps the last good set.
-Budget buckets live in one shared file with `TRAFFIC_RULE_SLOTS` fixed
+Budget buckets live in one shared file with `traffic_rules.SLOTS` fixed
 slots, so rules come and go without the layout changing. Each slot sits
 beside an owner tag (rule id, created_at): the first worker to see a new
-owner fills the bucket, so a reused slot never inherits a stranger's debt.
+owner fills the bucket, and a worker whose copy names the old owner
+charges nothing until it re-reads, so a reused slot inherits no debt.
 """
 
 import hashlib
@@ -23,7 +24,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from mimir.config import Settings
-from mimir.traffic_rules import rule_state
+from mimir.traffic_rules import SLOTS, rule_state
 from mimir.web.crawler_budget import (
     _HEADER,
     _SLOT,
@@ -60,9 +61,6 @@ class _Rule:
 
     @classmethod
     def from_row(cls, row: Any) -> _Rule:
-        def lower(v: str | None) -> str | None:
-            return None if v is None else v.lower()
-
         return cls(
             id=row.id,
             name=row.name,
@@ -75,14 +73,20 @@ class _Rule:
             ua_exact=frozenset(row.ua_exact) if row.ua_exact else None,
             ua_contains=tuple(row.ua_contains) if row.ua_contains else None,
             accept_language=row.accept_language,
-            # Sec-Fetch values are lowercase tokens; compare case-blind.
-            sec_fetch_site=lower(row.sec_fetch_site),
-            sec_fetch_mode=lower(row.sec_fetch_mode),
-            sec_fetch_dest=lower(row.sec_fetch_dest),
+            # Stored lowercase by validate_rule; headers are lowered below.
+            sec_fetch_site=row.sec_fetch_site,
+            sec_fetch_mode=row.sec_fetch_mode,
+            sec_fetch_dest=row.sec_fetch_dest,
             referrer=row.referrer,
             path_prefix=row.path_prefix,
             path_not=row.path_not,
         )
+
+    @property
+    def owner(self) -> tuple[float, float]:
+        # The slot's owner tag. AUTOINCREMENT ids are never reused, so a
+        # removed rule's tag cannot reappear on a new one.
+        return float(self.id), float(self.created_at)
 
     def matches(self, ua: str, h: Mapping[str, str], path: str) -> bool:
         """Every set field must hold. Equality, `in` and `startswith`
@@ -114,6 +118,11 @@ class _Rule:
         return not (self.path_not is not None and path.startswith(self.path_not))
 
 
+def _tag(slot: int) -> int:
+    """Byte offset of a slot's owner tag: bucket at 2i, tag at 2i+1."""
+    return _HEADER.size + (2 * slot + 1) * _SLOT.size
+
+
 def _load_rules() -> list[_Rule]:
     # Function-local: the web tier imports this module at app build time,
     # before tests swap the engine.
@@ -129,7 +138,6 @@ class TrafficGate:
         self,
         *,
         enabled: bool,
-        slots: int,
         refresh_sec: float,
         shared_path: str | None = None,
         split: int = 1,
@@ -138,7 +146,6 @@ class TrafficGate:
         wall: Callable[[], float] = time.time,
     ):
         self.enabled = enabled
-        self._slots = slots
         self._refresh_sec = refresh_sec
         self._split = split
         self._loader = loader
@@ -150,14 +157,13 @@ class TrafficGate:
         self._buckets: dict[int, _Bucket] = {}  # slot -> bucket
         self._next_refresh = float("-inf")
         # Slot i's bucket at 2i, its owner tag (id, created_at) at 2i+1.
-        self._shared = _Shared(2 * slots, shared_path) if enabled else None
+        self._shared = _Shared(2 * SLOTS, shared_path) if enabled else None
 
     @classmethod
     def from_settings(cls, s: Settings) -> TrafficGate:
         def build(path: str | None, split: int = 1) -> TrafficGate:
             return cls(
                 enabled=s.traffic_rules_enabled,
-                slots=s.traffic_rule_slots,
                 refresh_sec=s.traffic_rules_refresh_sec,
                 shared_path=path,
                 split=split,
@@ -167,7 +173,7 @@ class TrafficGate:
             return build(None)
         path = None
         try:
-            digest = hashlib.sha256(repr(s.traffic_rule_slots).encode()).hexdigest()
+            digest = hashlib.sha256(repr(SLOTS).encode()).hexdigest()
             path = shared_file_path(s, "mimir-traffic-rules", digest[:12])
             return build(path)
         except OSError as exc:
@@ -198,34 +204,42 @@ class TrafficGate:
                     exc,
                 )
                 rules = None
-            now = self._clock()
             with self._lock:
-                self._next_refresh = now + self._refresh_sec
+                self._next_refresh = self._clock() + self._refresh_sec
                 if rules is None:
                     return
                 wall = int(self._wall())
-                active = [r for r in rules if rule_state(r, wall) == "active"]
-                self._install(active, now)
+                self._install([r for r in rules if rule_state(r, wall) == "active"])
         finally:
             self._refreshing.release()
 
-    def _install(self, active: list[_Rule], now: float) -> None:
+    def _install(self, active: list[_Rule]) -> None:
         # Caller holds self._lock.
         assert self._shared is not None
         mem = self._shared.mem
         buckets: dict[int, _Bucket] = {}
         with self._shared.lock():
+            # Read the clock once the lock is ours, as the crawler budget
+            # does, so a fill never stamps behind another worker's charge.
+            now = self._clock()
             for r in active:
-                if r.mode != "budget" or not 0 <= r.slot < self._slots:
+                if r.mode != "budget":
+                    continue
+                if not 0 <= r.slot < SLOTS:
+                    # Only a downgrade that shrank SLOTS gets here.
+                    logger.warning(
+                        "traffic rules: %s holds slot %d of %d; not budgeted",
+                        r.name,
+                        r.slot,
+                        SLOTS,
+                    )
                     continue
                 # A new bucket object picks up an edited rate; the tokens
                 # and the never-backwards stamp stay in shared memory.
                 b = _Bucket(r.per_minute / self._split, now, mem, 2 * r.slot)
-                tag = _HEADER.size + (2 * r.slot + 1) * _SLOT.size
-                owner = (float(r.id), float(r.created_at))
-                if _SLOT.unpack_from(mem, tag) != owner:
+                if _SLOT.unpack_from(mem, _tag(r.slot)) != r.owner:
                     b.fill(now)
-                    _SLOT.pack_into(mem, tag, *owner)
+                    _SLOT.pack_into(mem, _tag(r.slot), *r.owner)
                 buckets[r.slot] = b
         self._rules = active
         self._buckets = buckets
@@ -251,7 +265,14 @@ class TrafficGate:
             bucket = self._buckets.get(rule.slot)
             if bucket is None:
                 return rule.name, OBSERVED
-            with self._shared.lock():  # type: ignore[union-attr]
+            shared = self._shared
+            assert shared is not None
+            with shared.lock():
+                if _SLOT.unpack_from(shared.mem, _tag(rule.slot)) != rule.owner:
+                    # Another worker already gave this slot to a newer rule:
+                    # ours is stale, so charge nothing and re-read now.
+                    self._next_refresh = float("-inf")
+                    return None
                 now = self._clock()
                 bucket.refill(now)
                 if not bucket.has_token():

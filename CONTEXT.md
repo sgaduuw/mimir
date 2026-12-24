@@ -3311,11 +3311,15 @@ Decisions worth knowing before changing it:
   7-day `disable_at` and keeping a rule longer is an explicit act.
 - **Fixed slots, owner tags.** The shared bucket file must keep one layout
   while rules come and go, so each rule holds a slot number allocated by
-  the broker. Beside each bucket sits its owner's (id, created_at); the
-  first worker to see a new owner fills the bucket. Without the tag a new
-  rule would inherit whatever debt the slot's last owner left.
-- **Declared crawlers are out of scope** and go to the crawler budget
-  only, so the two mechanisms never charge one request twice.
+  the broker. The slot count is a constant (`SLOTS`), not a setting: the
+  broker allocates and the web tier sizes the file, and two settings could
+  disagree. Beside each bucket sits its owner's (id, created_at), with ids
+  never reused (AUTOINCREMENT); the first worker to see a new owner fills
+  the bucket, and a worker still holding the old rule charges nothing.
+  Without the tag a new rule would inherit the last owner's debt.
+- **The crawler gate owns what it can classify.** `CrawlerBudget.owns`
+  decides: a declared crawler (even with the crawler budget off) or the
+  header bucket's case goes there only, so no request is charged twice.
 
 ## Roadmap (deferred features)
 

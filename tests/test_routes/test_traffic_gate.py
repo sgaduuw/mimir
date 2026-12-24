@@ -48,7 +48,6 @@ def _gate(rows, clock=None, path=None, refresh=30, **kw):
     rows_box = {"rows": rows}
     gate = TrafficGate(
         enabled=True,
-        slots=4,
         refresh_sec=refresh,
         shared_path=path,
         loader=lambda: [_Rule.from_row(r) for r in rows_box["rows"]],
@@ -67,7 +66,7 @@ def _gate(rows, clock=None, path=None, refresh=30, **kw):
     "match,headers,path,hit",
     [
         ({"sec_fetch_site": "none"}, NAV, "/", True),
-        ({"sec_fetch_site": "NONE"}, {"Sec-Fetch-Site": "None"}, "/", True),
+        ({"sec_fetch_site": "none"}, {"Sec-Fetch-Site": "None"}, "/", True),
         ({"sec_fetch_site": "none"}, {}, "/", False),
         ({"referrer": "absent"}, NAV, "/", True),
         ({"referrer": "absent"}, {**NAV, "Referer": "https://x/"}, "/", False),
@@ -141,7 +140,7 @@ def test_disabled_gate_never_reads_rules():
     def boom():
         raise AssertionError("loader called")
 
-    gate = TrafficGate(enabled=False, slots=4, refresh_sec=30, loader=boom)
+    gate = TrafficGate(enabled=False, refresh_sec=30, loader=boom)
     assert gate.check(UA, NAV, "/") is None
 
 
@@ -247,14 +246,14 @@ def access_lines():
         root.setLevel(prior)
 
 
-def _install(monkeypatch, crawler_total=0):
+def _install(monkeypatch, crawler_total=0, **crawler_kw):
     # The real loader against the test database: the read path is in scope.
-    gate = TrafficGate(enabled=True, slots=4, refresh_sec=30)
+    gate = TrafficGate(enabled=True, refresh_sec=30)
     monkeypatch.setattr(hooks, "_traffic_gate", gate)
     monkeypatch.setattr(
         hooks,
         "_crawler_gate",
-        CrawlerBudget(crawler_total, {"Applebot": 10}, 1, 120),
+        CrawlerBudget(crawler_total, {"Applebot": 10}, 1, 120, **crawler_kw),
     )
     return gate
 
@@ -285,9 +284,14 @@ def test_hook_denies_budgets_and_logs(client, monkeypatch, access_lines):
     ]
 
 
-def test_hook_leaves_declared_crawlers_and_exempt_endpoints(client, monkeypatch):
-    tr.add_rule("everything", {"mode": "deny", "path_prefix": "/"})
-    _install(monkeypatch, crawler_total=100)
+@pytest.mark.parametrize("crawler_total", [0, 100])
+def test_hook_leaves_declared_crawlers_and_exempt_endpoints(
+    client, monkeypatch, crawler_total
+):
+    # Crawler budget off (the default) and on: a declared crawler is the
+    # crawler gate's either way.
+    tr.add_rule("everything", {"mode": "deny", "ua_contains": ["Mozilla/"]})
+    _install(monkeypatch, crawler_total=crawler_total)
     bot = "Mozilla/5.0 (compatible; Applebot/0.1)"
     assert client.get("/", headers={"User-Agent": bot}).status_code == 200
     assert client.get("/robots.txt", headers={"User-Agent": UA}).status_code == 200
@@ -295,8 +299,57 @@ def test_hook_leaves_declared_crawlers_and_exempt_endpoints(client, monkeypatch)
 
 
 def test_hook_is_inert_when_disabled(client, monkeypatch):
-    tr.add_rule("everything", {"mode": "deny", "path_prefix": "/"})
+    tr.add_rule("everything", {"mode": "deny", "ua_contains": ["Mozilla/"]})
     monkeypatch.setattr(
-        hooks, "_traffic_gate", TrafficGate(enabled=False, slots=4, refresh_sec=30)
+        hooks, "_traffic_gate", TrafficGate(enabled=False, refresh_sec=30)
     )
     assert client.get("/", headers={"User-Agent": UA}).status_code == 200
+
+
+def test_header_bucket_request_is_charged_once(client, monkeypatch):
+    tr.add_rule(
+        "fake-click",
+        {
+            "mode": "budget",
+            "per_minute": 600,
+            "sec_fetch_site": "none",
+            "referrer": "present",
+        },
+    )
+    gate = _install(monkeypatch, crawler_total=100, impossible_headers_pct=100)
+    crawler = hooks._crawler_gate
+    headers = {
+        "User-Agent": UA,
+        "Sec-Fetch-Site": "none",
+        "Referer": "https://example.invalid/",
+    }
+    assert client.get("/", headers=headers).status_code == 200
+    imp = crawler._impossible
+    # Precondition: the crawler gate charged it.
+    assert imp.tokens < imp.capacity
+    # The rule never saw it, so its bucket was never even built.
+    assert gate._buckets.get(0) is None or (
+        gate._buckets[0].tokens == gate._buckets[0].capacity
+    )
+
+
+def test_stale_worker_charges_nothing_into_a_reused_slot(tmp_path):
+    path = str(tmp_path / "rules")
+    clock = Clock()
+    x = [_row(1, "x", 0, mode="budget", per_minute=60, sec_fetch_site="none")]
+    a, b = _gate(x, clock, path), _gate(x, clock, path)
+    a.check(UA, NAV, "/")
+    b.check(UA, NAV, "/")
+    y = [_row(2, "y", 0, mode="budget", per_minute=60, path_prefix="/y/")]
+    clock.now += 30
+    b.rows["rows"] = y
+    b._refresh()  # b sees Y first and fills the slot
+    a._next_refresh = float("inf")  # a has not reached its refresh yet
+    assert a.check(UA, NAV, "/") is None  # stale: no verdict, no charge
+    assert b._buckets[0].tokens == b._buckets[0].capacity
+    assert a._next_refresh == float("-inf")  # a re-reads on its next request
+    a.rows["rows"] = y  # what that re-read finds in the real table
+    for _ in range(10):
+        assert a.check(UA, NAV, "/") is None  # X's class matches no rule now
+    assert b.check(UA, {}, "/y/p") == ("y", ADMITTED)
+    assert b._buckets[0].tokens >= b._buckets[0].capacity - 1

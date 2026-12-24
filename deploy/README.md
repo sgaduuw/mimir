@@ -436,18 +436,19 @@ matching rule in creation order wins. A new rule observes, so start there and
 read the access log's `rule` and `rule_action` fields before budgeting or
 denying. A budget is one bucket shared by every web worker on the host through
 the same directory as the crawler budget (`CRAWLER_BUDGET_SHARED_DIR`), with
-the same per-worker fallback. Declared crawlers, `/robots.txt`, sitemaps,
-health checks and static files never reach a rule.
+the same per-worker fallback. Declared crawlers (whether or not the crawler
+budget is on), requests the crawler budget's header bucket takes,
+`/robots.txt`, sitemaps, health checks and static files never reach a rule.
 
 A rule stops applying at its `disable_at`, 7 days after `add` by default, and
 the scheduler deletes it 7 days after that; until then `update --lifetime`
-revives it. `--no-expiry` keeps a rule indefinitely.
+revives it. `--no-expiry` keeps a rule indefinitely. At most 16 rules exist at
+once. Changing a budget rule's mode drops its rate.
 
 | Variable | Default | Effect |
 | --- | --- | --- |
 | `TRAFFIC_RULES_ENABLED` | `false` | Master switch, on the web tier |
 | `TRAFFIC_RULES_REFRESH_SEC` | 30 | How often each worker re-reads the rules; an edit applies within this |
-| `TRAFFIC_RULE_SLOTS` | 16 | Maximum rules; set the same value on the web tier and the broker |
 
 ## Reverse proxy
 

@@ -24,7 +24,7 @@ the relevant service's `environment` block.
 | `SECURITY_CONTACT` | Enables `/security.txt`, for example `mailto:security@example.com` |
 | `TRUSTED_PROXY_HOPS` | Number of trusted proxies; zero for direct access |
 | `CRAWLER_BUDGET_PER_MINUTE`, `CRAWLER_BUDGET_SHARED_DIR`, `CRAWLER_UA_BUDGETS`, `CRAWLER_UA_EXEMPT`, `CRAWLER_DEFAULT_UA_PCT`, `CRAWLER_UNLISTED_POOL_PCT`, `CRAWLER_UA_MARKERS`, `CRAWLER_RETRY_AFTER_SEC` | Optional `429` throttle for crawlers (the global budget is the master switch, per-crawler values are percentages merged over a default crawler list, UA exemptions replace their default list, unlisted recognised crawlers get the default percentage and share a pool), off by default; see [deploy/README.md](../deploy/README.md#crawler-budgets) |
-| `TRAFFIC_RULES_ENABLED`, `TRAFFIC_RULES_REFRESH_SEC`, `TRAFFIC_RULE_SLOTS` | Operator-defined request classes (`mimir admin traffic`) that observe, cap or refuse browser-presenting traffic by header shape, off by default; see [deploy/README.md](../deploy/README.md#request-classes) |
+| `TRAFFIC_RULES_ENABLED`, `TRAFFIC_RULES_REFRESH_SEC` | Operator-defined request classes (`mimir admin traffic`) that observe, cap or refuse browser-presenting traffic by header shape, off by default; see [deploy/README.md](../deploy/README.md#request-classes) |
 | `WORKERS` | Gunicorn worker count; also divides each unlisted crawler's budget per worker (the other crawler buckets are shared) |
 
 Keep database and socket settings consistent across services. Set the canonical

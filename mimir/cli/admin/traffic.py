@@ -185,8 +185,7 @@ def admin_traffic_update(name, lifetime, no_expiry, clear, **opts) -> None:
 def _set_enabled(name: str, enabled: bool) -> None:
     from mimir.broker.protocol import TrafficUpdateRequest
 
-    rule = _call(TrafficUpdateRequest(name=name, changes={"enabled": enabled}))
-    _echo_rule(rule)
+    _echo_rule(_call(TrafficUpdateRequest(name=name, changes={"enabled": enabled})))
 
 
 @admin_traffic_group.command("enable")

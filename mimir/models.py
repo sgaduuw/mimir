@@ -645,13 +645,16 @@ class TrafficRule(Base):
     compared against attacker-chosen header text.
 
     `slot` is the rule's fixed bucket in the shared rules file: the file
-    layout is fixed by `TRAFFIC_RULE_SLOTS` and must not change as rules
+    layout is fixed by `mimir.traffic_rules.SLOTS` and must not change as rules
     come and go. Times are Unix seconds (UTC by definition), which keeps
     the lifecycle arithmetic in `mimir.traffic_rules.rule_state` free of
     timezone handling.
     """
 
     __tablename__ = "traffic_rules"
+    # Never reuse a removed rule's id: (id, created_at) is the owner tag
+    # of its bucket slot, so a reused id could inherit the old tokens.
+    __table_args__ = {"sqlite_autoincrement": True}
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String, unique=True)

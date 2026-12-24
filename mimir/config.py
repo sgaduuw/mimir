@@ -846,11 +846,6 @@ class Settings(BaseSettings):
     # How often each web worker re-reads the rules table, in seconds. An
     # edit takes effect within this long; the read is one small SELECT.
     traffic_rules_refresh_sec: int = Field(default=30, ge=1)
-    # Fixed bucket slots in the shared rules file. Rules come and go at
-    # runtime while the file layout must not, so the slot count is fixed
-    # here and every rule holds one. Read by the broker (slot allocation)
-    # and the web tier (layout), so set it on both or neither.
-    traffic_rule_slots: int = Field(default=16, ge=1, le=256)
 
     @field_validator("crawler_ua_budgets", "crawler_ua_markers")
     @classmethod
