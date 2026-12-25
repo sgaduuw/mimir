@@ -13,7 +13,7 @@ changes, not internal refactors. Categories: **Added**,
 
 ### Changed
 
-- The crawler gate's impossible-headers bucket (`CRAWLER_IMPOSSIBLE_HEADERS_PCT`) now also holds requests whose client hints contradict their `User-Agent`: an Android `User-Agent` whose `Sec-CH-UA-Platform` is not `"Android"`, or a Windows one whose platform is not `"Windows"`. A client that rewrites only its `User-Agent` string no longer escapes the bucket, whatever string it picks. Requests without the hint (Firefox, Safari) are never judged, and Android's "request desktop site" and Android tablets do not match. No new setting; the bucket stays off while the global crawler budget is `0`. Request classes no longer see these requests, since the crawler gate owns them.
+- The crawler gate's impossible-headers bucket (`CRAWLER_IMPOSSIBLE_HEADERS_PCT`) now also holds requests whose client hints contradict their `User-Agent`: an Android `User-Agent` whose `Sec-CH-UA-Platform` is not `"Android"`, or a Windows one whose platform is not `"Windows"`. A client that rewrites only its `User-Agent` string can no longer escape the bucket by picking an Android or Windows one; other operating systems are not judged. Requests without the hint (Firefox, Safari) are never judged, and Android's "request desktop site" and Android tablets do not match. No new setting; the bucket stays off while the global crawler budget is `0`. Request classes no longer see these requests, since the crawler gate owns them. The bucket's deferral log line now reads `rule="(impossible headers)"` for both cases instead of naming the `Sec-Fetch-Site` one.
 
 ## [5.17.0], 2026-12-25
 

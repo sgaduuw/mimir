@@ -345,7 +345,11 @@ judged, and only when the hint is present: Firefox and Safari send no client
 hints, Android's "request desktop site" sends a Linux `User-Agent` with
 platform `"Android"`, and Android tablets send `Sec-CH-UA-Mobile: ?0`, so none
 of those is a contradiction. On a day of production browser traffic
-(2026-12-23, 54,601 requests) the check matched none.
+(2026-12-23, 54,601 requests) the check matched none. Any real reader who does
+match is refused nearly every time while the bucket is busy, since the whole
+class shares a few requests a minute; a browser extension that rewrites the
+`User-Agent` but not the client hints is the likely case. The deferral log line
+names the bucket, `rule="(impossible headers)"`, for both cases.
 
 The bucket charges the global bucket but
 not the unlisted pool, and a declared crawler keeps its own bucket. Like the

@@ -722,9 +722,10 @@ class CrawlerBudget:
         if bucket.last_log is not None and now - bucket.last_log < _LOG_EVERY_SEC:
             return
         counts = bucket.deferred
+        # The bucket holds every impossible_headers case and logs once a
+        # minute for all of them, so it names itself, not one case.
         what = (
-            'matched on request headers, not User-Agent: rule="Sec-Fetch-Site: '
-            'none with Referer"'
+            f'matched on request headers, not User-Agent: rule="{IMPOSSIBLE_KEY}"'
             if key == IMPOSSIBLE_KEY
             else f"crawler={key}"
         )

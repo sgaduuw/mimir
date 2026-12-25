@@ -1259,12 +1259,24 @@ def test_header_bucket_log_line_says_headers_not_user_agent():
     pid = os.getpid()
     assert _warnings(run) == [
         "crawler budget: matched on request headers, not User-Agent: "
-        f'rule="Sec-Fetch-Site: none with Referer" deferred=1 own=1 global=0 pool=0 '
+        f'rule="(impossible headers)" deferred=1 own=1 global=0 pool=0 '
         f"pid={pid}",
         "crawler budget: matched on request headers, not User-Agent: "
-        f'rule="Sec-Fetch-Site: none with Referer" deferred=2 own=2 global=0 pool=0 '
+        f'rule="(impossible headers)" deferred=2 own=2 global=0 pool=0 '
         f"pid={pid}",
     ]
+
+
+def test_contradiction_log_line_does_not_name_the_fetch_metadata_rule():
+    gate = _gate(Clock(), total=1200)
+
+    def run():
+        for _ in range(3):  # capacity 2: the third is deferred and logged
+            gate.check(ANDROID, platform='"Windows"')
+
+    lines = _warnings(run)
+    assert len(lines) == 1  # precondition: a deferral was logged
+    assert "Sec-Fetch-Site: none with Referer" not in lines[0], lines[0]
 
 
 def test_ua_log_line_is_unchanged_next_to_the_header_line():
