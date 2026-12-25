@@ -64,6 +64,10 @@ UPDATE_MAINLINE_EVERY=${UPDATE_MAINLINE_EVERY:-600}
 # ANALYZE_FULL_EVERY.
 ANALYZE_FULL_EVERY=${ANALYZE_FULL_EVERY:-604800}
 VACUUM_EVERY=${VACUUM_EVERY:-604800}
+# Remove request-class rules past their retention window (hourly;
+# a rule stops applying at its disable_at without this, so the cadence
+# only bounds how long a retired row lingers).
+TRAFFIC_PRUNE_EVERY=${TRAFFIC_PRUNE_EVERY:-3600}
 
 # Verbosity flag passed through to the underlying flask invocations.
 # Default empty: warm-cache emits one summary line per tick, update
@@ -219,6 +223,7 @@ last_update=$(sentinel_mtime /data/.last_update)
 last_update_mainline=$(sentinel_mtime /data/.last_update_mainline)
 last_analyze_full=$(sentinel_mtime /data/.last_analyze_full)
 last_vacuum=$(sentinel_mtime /data/.last_vacuum)
+last_traffic_prune=$(sentinel_mtime /data/.last_traffic_prune)
 
 # Tracks whether we logged the most recent pause/resume transition so
 # the journal carries one line per state change (rather than one per
@@ -305,6 +310,11 @@ while true; do
     if [ $((now - last_vacuum)) -ge "$VACUUM_EVERY" ]; then
         run "vacuum" /data/.last_vacuum mimir vacuum
         last_vacuum=$(date +%s)
+    fi
+
+    if [ $((now - last_traffic_prune)) -ge "$TRAFFIC_PRUNE_EVERY" ]; then
+        run "traffic prune" /data/.last_traffic_prune mimir admin traffic prune
+        last_traffic_prune=$(date +%s)
     fi
 
     wait_command sleep 10

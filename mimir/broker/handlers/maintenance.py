@@ -43,6 +43,10 @@ from mimir.broker.protocol import (
     RobotsRemoveRequest,
     RobotsResetRequest,
     RobotsUpdateRequest,
+    TrafficAddRequest,
+    TrafficPruneRequest,
+    TrafficRemoveRequest,
+    TrafficUpdateRequest,
     UpdateMainlineRequest,
     VacuumRequest,
 )
@@ -462,3 +466,41 @@ __all__ = [
     "handle_update_mainline",
     "handle_vacuum",
 ]
+
+
+def _traffic_call(req, fn, *args) -> Reply:
+    """Run one traffic_rules service call, mapping its errors to the
+    prefixes `admin traffic` unpacks (as the robots handlers do)."""
+    from mimir.traffic_rules import TrafficRuleNotFound, TrafficRuleValidationError
+
+    try:
+        result = fn(*args)
+    except TrafficRuleNotFound as exc:
+        return Reply(rpc_id=req.rpc_id, ok=False, error=f"TrafficRuleNotFound:{exc}")
+    except TrafficRuleValidationError as exc:
+        return Reply(rpc_id=req.rpc_id, ok=False, error=f"InvalidTrafficRule:{exc}")
+    return Reply(rpc_id=req.rpc_id, ok=True, result={"result": result})
+
+
+def handle_traffic_add(req: TrafficAddRequest) -> Reply:
+    from mimir.traffic_rules import add_rule
+
+    return _traffic_call(req, add_rule, req.name, req.fields)
+
+
+def handle_traffic_update(req: TrafficUpdateRequest) -> Reply:
+    from mimir.traffic_rules import update_rule
+
+    return _traffic_call(req, update_rule, req.name, req.changes)
+
+
+def handle_traffic_remove(req: TrafficRemoveRequest) -> Reply:
+    from mimir.traffic_rules import remove_rule
+
+    return _traffic_call(req, remove_rule, req.name)
+
+
+def handle_traffic_prune(req: TrafficPruneRequest) -> Reply:
+    from mimir.traffic_rules import prune
+
+    return _traffic_call(req, prune)

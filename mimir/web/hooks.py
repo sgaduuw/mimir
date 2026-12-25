@@ -25,6 +25,7 @@ from mimir.config import settings
 from mimir.web._blueprint import bp_web
 from mimir.web.crawler_budget import EXEMPT_ENDPOINTS, CrawlerBudget
 from mimir.web.routes.static_meta import OG_IMAGE_ALT
+from mimir.web.traffic_gate import DENIED, REFUSED, TrafficGate
 from mimir.web.urls import _site_base
 
 
@@ -251,34 +252,48 @@ def _start_request_timer():
 
 # Built once per worker process; every budget defaults to 0 (off).
 _crawler_gate = CrawlerBudget.from_settings(settings)
+# Off unless TRAFFIC_RULES_ENABLED; reads its rules from the database.
+_traffic_gate = TrafficGate.from_settings(settings)
+
+
+def _refusal(status: int, text: str, retry_after: int | None = None) -> Response:
+    headers = {"Cache-Control": "no-store"}
+    if retry_after is not None:
+        headers["Retry-After"] = str(retry_after)
+    return Response(text, status=status, mimetype="text/plain", headers=headers)
 
 
 @bp_web.before_app_request
 def _crawler_budget_gate():
     """Registered after `_start_request_timer` on purpose: a refused
-    request still gets a request id and an access-log line. The 429 is
-    built without touching the database or rendering anything (#761).
+    request still gets a request id and an access-log line. A refusal is
+    built without touching the database or rendering anything (#761); the
+    traffic gate's rule refresh, one small SELECT per worker every
+    TRAFFIC_RULES_REFRESH_SEC, is its only database read.
     `no-store` keeps a CDN from serving it to readers; `_add_cache_headers`
     only rewrites Cache-Control on 200/301/302/304, so it stays."""
     if request.endpoint in EXEMPT_ENDPOINTS:
         return None
     h = request.headers
-    if (
-        _crawler_gate.check(
-            h.get("User-Agent"), h.get("Sec-Fetch-Site"), h.get("Referer")
-        )
-        is None
+    ua = h.get("User-Agent")
+    if _crawler_gate.check(ua, h.get("Sec-Fetch-Site"), h.get("Referer")) is not None:
+        return _refusal(429, "Too Many Requests\n", _crawler_gate.retry_after_sec)
+    # A declared crawler (budget on or off) and the header bucket's case
+    # answer to the crawler gate only; request classes take the rest.
+    if not _traffic_gate.enabled or _crawler_gate.owns(
+        ua, h.get("Sec-Fetch-Site"), h.get("Referer")
     ):
         return None
-    return Response(
-        "Too Many Requests\n",
-        status=429,
-        mimetype="text/plain",
-        headers={
-            "Retry-After": str(_crawler_gate.retry_after_sec),
-            "Cache-Control": "no-store",
-        },
-    )
+    verdict = _traffic_gate.check(ua, h, request.path)
+    if verdict is None:
+        return None
+    g._traffic_rule, action = verdict
+    g._traffic_action = action
+    if action == DENIED:
+        return _refusal(403, "Forbidden\n")
+    if action == REFUSED:
+        return _refusal(429, "Too Many Requests\n", _crawler_gate.retry_after_sec)
+    return None
 
 
 @bp_web.after_app_request
@@ -401,6 +416,9 @@ def _log_request(response):
                 "sec_purpose": request.headers.get("Sec-Purpose"),
                 # Observed header, not independently verified IP metadata.
                 "country": request.headers.get("CF-IPCountry"),
+                # The request class that matched, and what the gate did.
+                "rule": getattr(g, "_traffic_rule", None),
+                "rule_action": getattr(g, "_traffic_action", None),
                 # Never consume a stream to calculate its size. HEAD and
                 # bodyless statuses transmit no body despite Content-Length.
                 "response_bytes": 0
