@@ -11,6 +11,12 @@ changes, not internal refactors. Categories: **Added**,
 
 ## [Unreleased]
 
+## [5.17.0], 2026-12-25
+
+### Added
+
+- Operator-defined request classes, `mimir admin traffic {list,show,add,update,enable,disable,remove,prune}`, backed by a new `traffic_rules` table (migration `d4f1a7c2e9b3`). A rule matches requests that present as browsers on exact or substring header values (User-Agent, Accept-Language, the `Sec-Fetch-*` trio, Referer present or absent, path prefix) and observes them (log only), budgets them (429 past a per-minute rate shared by every web worker on the host) or denies them (403). Declared crawlers, whether or not the crawler budget is on, never reach a rule. A rule stops applying at its `disable_at`, 7 days after `add` unless `--lifetime` or `--no-expiry` says otherwise, and the scheduler removes it 7 days later (`TRAFFIC_PRUNE_EVERY`, hourly). Off unless `TRAFFIC_RULES_ENABLED=true` on the web tier; `TRAFFIC_RULES_REFRESH_SEC` (30) sets how soon an edit applies. At most 16 rules exist at once. Access log lines gain `rule` and `rule_action` (`observed`, `admitted`, `refused`, `denied`).
+
 ## [5.16.0], 2026-12-12
 
 ### Added
@@ -7066,7 +7072,7 @@ indexer line (post-rewrite from the early NNTP/mongo prototype).
 - `git clone` argv hardened against manifest-driven injection.
 - Pinned CDN assets with SRI hashes.
 
-[Unreleased]: https://github.com/sgaduuw/mimir/compare/v5.16.0...HEAD
+[Unreleased]: https://github.com/sgaduuw/mimir/compare/v5.17.0...HEAD
 [3.11.1]: https://github.com/sgaduuw/mimir/releases/tag/v3.11.1
 [3.11.0]: https://github.com/sgaduuw/mimir/releases/tag/v3.11.0
 [3.10.1]: https://github.com/sgaduuw/mimir/releases/tag/v3.10.1

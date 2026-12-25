@@ -3281,6 +3281,46 @@ column too, for the canonical inbox, rather than walking that inbox's
 copy of the thread. The claim is about `thread_page_of`'s page, which
 is built from the column, so the column is what has to agree.
 
+## Request classes (`traffic_rules`)
+
+The crawler budget answers "how much may this declared crawler take". It
+has nothing to say about a client that declares nothing: a crawl sent
+through residential proxies looks, per address, like one reader, and per
+User-Agent like a browser. What such a crawl rarely varies is its header
+shape, because the software sending it was configured once. So the rule
+language is header shape, and the verdict is about the class as a whole.
+
+Decisions worth knowing before changing it:
+
+- **No regex, anywhere.** Every value is compared with attacker-chosen
+  header text on every request, and equality, `in` and `startswith` are
+  linear whatever arrives. A rule that needs more than that is a sign the
+  shape is not fixed, and the rule would be guessing.
+- **Rules live in the database, not in env.** They are incident
+  response: an operator adds one in minutes and removes it in days, which
+  is the opposite of a deploy-time knob. The switch that turns the whole
+  mechanism on is still env (`TRAFFIC_RULES_ENABLED`).
+- **One lifecycle predicate.** `mimir.traffic_rules.rule_state` decides
+  active, disabled, retired or due, and the gate, the CLI listing and
+  `prune` all ask it. Nothing is written when a rule retires, so there is
+  no job whose failure keeps a rule in force: the rule stops applying
+  because of a timestamp, and pruning only tidies.
+- **Rules expire by default.** A header shape that identifies a crawler
+  this week can be a browser default next month. A forgotten rule
+  refusing readers is the failure worth designing out, so `add` sets a
+  7-day `disable_at` and keeping a rule longer is an explicit act.
+- **Fixed slots, owner tags.** The shared bucket file must keep one layout
+  while rules come and go, so each rule holds a slot number allocated by
+  the broker. The slot count is a constant (`SLOTS`), not a setting: the
+  broker allocates and the web tier sizes the file, and two settings could
+  disagree. Beside each bucket sits its owner's (id, created_at), with ids
+  never reused (AUTOINCREMENT); the first worker to see a new owner fills
+  the bucket, and a worker still holding the old rule charges nothing.
+  Without the tag a new rule would inherit the last owner's debt.
+- **The crawler gate owns what it can classify.** `CrawlerBudget.owns`
+  decides: a declared crawler (even with the crawler budget off) or the
+  header bucket's case goes there only, so no request is charged twice.
+
 ## Roadmap (deferred features)
 
 These are committed in spirit but not yet built. Re-read this list

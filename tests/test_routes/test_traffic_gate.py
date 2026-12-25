@@ -1,0 +1,421 @@
+"""The request-class gate (`mimir.web.traffic_gate`) and its hook.
+
+Clocks are injected; nothing sleeps. Values in the access log are parsed
+as JSON and compared, never substring-matched."""
+
+import json
+import logging
+import time
+from types import SimpleNamespace
+
+import pytest
+
+from mimir import traffic_rules as tr
+from mimir.config import Settings
+from mimir.traffic_rules import SLOTS
+from mimir.web import crawler_budget, hooks
+from mimir.web.crawler_budget import CrawlerBudget
+from mimir.web.traffic_gate import (
+    ADMITTED,
+    DENIED,
+    OBSERVED,
+    REFUSED,
+    TrafficGate,
+    _Rule,
+)
+
+UA = "Mozilla/5.0 (X11; Linux x86_64) ExampleBrowser/1.0"
+NAV = {"Sec-Fetch-Site": "none", "Sec-Fetch-Mode": "navigate"}
+WALL = 1_800_000_000
+
+
+class Clock:
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+
+def _row(id=1, name="r", slot=0, mode="observe", per_minute=None, **match):
+    fields = dict.fromkeys(tr.FIELDS)
+    fields.update(mode=mode, per_minute=per_minute, enabled=True, **match)
+    return SimpleNamespace(
+        id=id, name=name, slot=slot, created_at=WALL - 10, updated_at=WALL, **fields
+    )
+
+
+def _gate(rows, clock=None, path=None, refresh=30, **kw):
+    rows_box = {"rows": rows}
+    gate = TrafficGate(
+        enabled=True,
+        refresh_sec=refresh,
+        shared_path=path,
+        loader=lambda: [_Rule.from_row(r) for r in rows_box["rows"]],
+        clock=clock or Clock(),
+        wall=lambda: WALL,
+        **kw,
+    )
+    gate.rows = rows_box  # lets a test swap the table under the gate
+    return gate
+
+
+# ----- matching -----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "match,headers,path,hit",
+    [
+        ({"sec_fetch_site": "none"}, NAV, "/", True),
+        ({"sec_fetch_site": "none"}, {"Sec-Fetch-Site": "None"}, "/", True),
+        ({"sec_fetch_site": "none"}, {}, "/", False),
+        ({"referrer": "absent"}, NAV, "/", True),
+        ({"referrer": "absent"}, {**NAV, "Referer": "https://x/"}, "/", False),
+        ({"referrer": "present"}, {**NAV, "Referer": "https://x/"}, "/", True),
+        ({"referrer": "present"}, NAV, "/", False),
+        ({"accept_language": "xx"}, {"Accept-Language": "xx"}, "/", True),
+        ({"accept_language": "xx"}, {"Accept-Language": "xx,yy"}, "/", False),
+        ({"ua_exact": [UA]}, NAV, "/", True),
+        ({"ua_exact": [UA + " "]}, NAV, "/", False),
+        ({"ua_contains": ["Nope", "ExampleBrowser/"]}, NAV, "/", True),
+        ({"ua_contains": ["Nope"]}, NAV, "/", False),
+        ({"sec_fetch_site": "none", "path_prefix": "/lkml/"}, NAV, "/lkml/x", True),
+        ({"sec_fetch_site": "none", "path_prefix": "/lkml/"}, NAV, "/netdev/", False),
+        ({"sec_fetch_site": "none", "path_not": "/static/"}, NAV, "/static/a", False),
+        # Every field is ANDed: one miss is a miss.
+        ({"sec_fetch_site": "none", "sec_fetch_mode": "cors"}, NAV, "/", False),
+    ],
+)
+def test_match(match, headers, path, hit):
+    rule = _Rule.from_row(_row(**match))
+    assert rule.matches(UA, headers, path) is hit
+
+
+def test_match_is_linear_on_hostile_user_agents():
+    # The needle almost matches everywhere; quadratic search would take
+    # minutes on this, the gate must not.
+    rule = _Rule.from_row(_row(ua_contains=["a" * 200 + "b"] * 32))
+    ua = "a" * 400_000
+    start = time.perf_counter()
+    for _ in range(50):
+        assert not rule.matches(ua, {}, "/")
+    assert time.perf_counter() - start < 2
+
+
+# ----- modes, order, lifecycle -------------------------------------------
+
+
+def test_modes_and_first_match_wins():
+    gate = _gate(
+        [
+            _row(1, "watch", 0, sec_fetch_site="none", path_prefix="/w/"),
+            _row(2, "block", 1, mode="deny", sec_fetch_site="none"),
+        ]
+    )
+    assert gate.check(UA, NAV, "/w/x") == ("watch", OBSERVED)
+    assert gate.check(UA, NAV, "/other") == ("block", DENIED)
+    assert gate.check(UA, {}, "/other") is None
+
+
+def test_inactive_rules_do_not_apply():
+    disabled = _row(1, "off", 0, sec_fetch_site="none")
+    disabled.enabled = False
+    retired = _row(2, "old", 1, sec_fetch_site="none", disable_at=WALL)
+    later = _row(3, "live", 2, sec_fetch_site="none", disable_at=WALL + 1)
+    gate = _gate([disabled, retired, later])
+    assert gate.check(UA, NAV, "/") == ("live", OBSERVED)
+
+
+def test_budget_refuses_past_rate_and_refills():
+    clock = Clock()
+    gate = _gate([_row(mode="budget", per_minute=60, sec_fetch_site="none")], clock)
+    # 60/min holds 10 s of burst: ten admitted, then refused.
+    verdicts = [gate.check(UA, NAV, "/")[1] for _ in range(11)]
+    assert verdicts == [ADMITTED] * 10 + [REFUSED]
+    clock.now += 1  # one token back
+    assert gate.check(UA, NAV, "/")[1] == ADMITTED
+    assert gate.check(UA, NAV, "/")[1] == REFUSED
+
+
+def test_disabled_gate_never_reads_rules():
+    def boom():
+        raise AssertionError("loader called")
+
+    gate = TrafficGate(enabled=False, refresh_sec=30, loader=boom)
+    assert gate.check(UA, NAV, "/") is None
+
+
+# ----- refresh ------------------------------------------------------------
+
+
+def test_refresh_picks_up_edits_and_keeps_last_good_set(caplog):
+    clock = Clock()
+    gate = _gate([_row(sec_fetch_site="none")], clock)
+    assert gate.check(UA, NAV, "/") == ("r", OBSERVED)
+
+    gate.rows["rows"] = [_row(mode="deny", sec_fetch_site="none")]
+    clock.now += 29
+    assert gate.check(UA, NAV, "/") == ("r", OBSERVED)  # not yet re-read
+    clock.now += 1
+    assert gate.check(UA, NAV, "/") == ("r", DENIED)
+
+    def broken():
+        raise RuntimeError("database is locked")
+
+    gate._loader = broken
+    clock.now += 30
+    with caplog.at_level(logging.WARNING, "mimir.web.traffic_gate"):
+        assert gate.check(UA, NAV, "/") == ("r", DENIED)
+    assert any("refresh failed" in r.getMessage() for r in caplog.records)
+
+
+def test_rate_edit_keeps_tokens_and_new_owner_starts_full():
+    clock = Clock()
+    gate = _gate([_row(mode="budget", per_minute=60, sec_fetch_site="none")], clock)
+    for _ in range(10):
+        gate.check(UA, NAV, "/")
+    assert gate.check(UA, NAV, "/")[1] == REFUSED
+
+    # Same rule, new rate: the drained bucket stays drained.
+    gate.rows["rows"] = [_row(mode="budget", per_minute=120, sec_fetch_site="none")]
+    clock.now += 30
+    gate.check(UA, NAV, "/")  # refresh, charges the 30 s of refill
+    drained = gate._buckets[0].tokens
+    assert drained < gate._buckets[0].capacity
+
+    # A different rule in the same slot starts with a full bucket.
+    gate.rows["rows"] = [
+        _row(9, "new", 0, mode="budget", per_minute=120, sec_fetch_site="none")
+    ]
+    clock.now += 30
+    gate._refresh()
+    assert gate._buckets[0].tokens == gate._buckets[0].capacity
+
+
+def test_workers_share_one_budget(tmp_path):
+    # Two gates on one file stand in for two workers.
+    path = str(tmp_path / "rules")
+    clock = Clock()
+    rows = [_row(mode="budget", per_minute=60, sec_fetch_site="none")]
+    a, b = _gate(rows, clock, path), _gate(rows, clock, path)
+    verdicts = [g.check(UA, NAV, "/")[1] for g in (a, b) * 6]
+    assert verdicts.count(ADMITTED) == 10
+    assert verdicts[-2:] == [REFUSED, REFUSED]
+
+
+def test_split_buckets_hold_their_share():
+    # Per-worker fallback: each of 4 workers holds a quarter of 240/min,
+    # i.e. 60/min with 10 tokens of burst, so the host total still holds.
+    rows = [_row(mode="budget", per_minute=240, sec_fetch_site="none")]
+    gate = _gate(rows, split=4)
+    verdicts = [gate.check(UA, NAV, "/")[1] for _ in range(11)]
+    assert verdicts == [ADMITTED] * 10 + [REFUSED]
+
+
+def test_from_settings_falls_back_to_split_buckets(monkeypatch, caplog):
+    monkeypatch.setattr(crawler_budget, "shared_dir", lambda: "/nonexistent-dir")
+    s = Settings(traffic_rules_enabled=True, WORKERS=4)
+    with caplog.at_level(logging.WARNING):
+        gate = TrafficGate.from_settings(s)
+    assert gate.enabled and gate._split == 4
+    assert TrafficGate.from_settings(Settings()).enabled is False
+
+
+# ----- the hook -----------------------------------------------------------
+
+
+@pytest.fixture
+def access_lines():
+    captured = []
+
+    class Capture(logging.Handler):
+        def emit(self, record):
+            captured.append(json.loads(record.getMessage()))
+
+    # Production condition: root at WARNING with no handler; the access
+    # logger is the dedicated one with its own INFO handler.
+    root = logging.getLogger()
+    prior = root.level
+    root.setLevel(logging.WARNING)
+    logger = logging.getLogger("mimir.request")
+    handler = Capture()
+    logger.addHandler(handler)
+    try:
+        yield captured
+    finally:
+        logger.removeHandler(handler)
+        root.setLevel(prior)
+
+
+def _install(monkeypatch, crawler_total=0, **crawler_kw):
+    # The real loader against the test database: the read path is in scope.
+    gate = TrafficGate(enabled=True, refresh_sec=30)
+    monkeypatch.setattr(hooks, "_traffic_gate", gate)
+    monkeypatch.setattr(
+        hooks,
+        "_crawler_gate",
+        CrawlerBudget(crawler_total, {"Applebot": 10}, 1, 120, **crawler_kw),
+    )
+    return gate
+
+
+def test_hook_denies_budgets_and_logs(client, monkeypatch, access_lines):
+    tr.add_rule("blocked", {"mode": "deny", "path_prefix": "/lkml/"})
+    tr.add_rule("capped", {"mode": "budget", "per_minute": 6, "sec_fetch_site": "none"})
+    _install(monkeypatch)
+
+    r = client.get("/lkml/", headers={"User-Agent": UA})
+    assert r.status_code == 403
+    assert r.headers["Cache-Control"] == "no-store"
+
+    statuses = [
+        client.get("/", headers={"User-Agent": UA, **NAV}).status_code for _ in range(2)
+    ]
+    assert statuses == [200, 429]
+
+    plain = client.get("/", headers={"User-Agent": UA})
+    assert plain.status_code == 200
+
+    seen = [(line["path"], line["rule"], line["rule_action"]) for line in access_lines]
+    assert seen == [
+        ("/lkml/", "blocked", DENIED),
+        ("/", "capped", ADMITTED),
+        ("/", "capped", REFUSED),
+        ("/", None, None),
+    ]
+
+
+@pytest.mark.parametrize("crawler_total", [0, 100])
+def test_hook_leaves_declared_crawlers_and_exempt_endpoints(
+    client, monkeypatch, crawler_total
+):
+    # Crawler budget off (the default) and on: a declared crawler is the
+    # crawler gate's either way.
+    tr.add_rule("everything", {"mode": "deny", "ua_contains": ["Mozilla/"]})
+    _install(monkeypatch, crawler_total=crawler_total)
+    bot = "Mozilla/5.0 (compatible; Applebot/0.1)"
+    assert client.get("/", headers={"User-Agent": bot}).status_code == 200
+    assert client.get("/robots.txt", headers={"User-Agent": UA}).status_code == 200
+    assert client.get("/", headers={"User-Agent": UA}).status_code == 403
+
+
+def test_hook_is_inert_when_disabled(client, monkeypatch):
+    tr.add_rule("everything", {"mode": "deny", "ua_contains": ["Mozilla/"]})
+    monkeypatch.setattr(
+        hooks, "_traffic_gate", TrafficGate(enabled=False, refresh_sec=30)
+    )
+    assert client.get("/", headers={"User-Agent": UA}).status_code == 200
+
+
+def test_header_bucket_request_is_charged_once(client, monkeypatch):
+    tr.add_rule(
+        "fake-click",
+        {
+            "mode": "budget",
+            "per_minute": 600,
+            "sec_fetch_site": "none",
+            "referrer": "present",
+        },
+    )
+    gate = _install(monkeypatch, crawler_total=100, impossible_headers_pct=100)
+    crawler = hooks._crawler_gate
+    headers = {
+        "User-Agent": UA,
+        "Sec-Fetch-Site": "none",
+        "Referer": "https://example.invalid/",
+    }
+    assert client.get("/", headers=headers).status_code == 200
+    imp = crawler._impossible
+    # Precondition: the crawler gate charged it.
+    assert imp.tokens < imp.capacity
+    # The rule never saw it, so its bucket was never even built.
+    assert gate._buckets.get(0) is None or (
+        gate._buckets[0].tokens == gate._buckets[0].capacity
+    )
+
+
+def test_stale_worker_charges_nothing_into_a_reused_slot(tmp_path):
+    path = str(tmp_path / "rules")
+    clock = Clock()
+    x = [_row(1, "x", 0, mode="budget", per_minute=60, sec_fetch_site="none")]
+    a, b = _gate(x, clock, path), _gate(x, clock, path)
+    a.check(UA, NAV, "/")
+    b.check(UA, NAV, "/")
+    y = [_row(2, "y", 0, mode="budget", per_minute=60, path_prefix="/y/")]
+    clock.now += 30
+    b.rows["rows"] = y
+    b._refresh()  # b sees Y first and fills the slot
+    a._next_refresh = float("inf")  # a has not reached its refresh yet
+    assert a.check(UA, NAV, "/") is None  # stale: no verdict, no charge
+    assert b._buckets[0].tokens == b._buckets[0].capacity
+    assert a._next_refresh <= clock.now  # a re-reads on its next request
+    a.rows["rows"] = y  # what that re-read finds in the real table
+    for _ in range(10):
+        assert a.check(UA, NAV, "/") is None  # X's class matches no rule now
+    assert b.check(UA, {}, "/y/p") == ("y", ADMITTED)
+    assert b._buckets[0].tokens >= b._buckets[0].capacity - 1
+
+
+def _stale_pair(tmp_path, extra=()):
+    path = str(tmp_path / "rules")
+    clock = Clock()
+    x = [_row(1, "x", 0, mode="budget", per_minute=60, sec_fetch_site="none"), *extra]
+    a, b = _gate(x, clock, path), _gate(x, clock, path)
+    a.check(UA, NAV, "/")
+    b.rows["rows"] = [
+        _row(2, "y", 0, mode="budget", per_minute=60, path_prefix="/y/"),
+        *extra,
+    ]
+    b._refresh()
+    a._next_refresh = clock.now + 30  # a is inside its refresh period
+    return a, clock
+
+
+def test_failing_refresh_is_not_retried_on_every_stale_request(tmp_path):
+    a, _ = _stale_pair(tmp_path)
+    calls = 0
+
+    def broken():
+        nonlocal calls
+        calls += 1
+        raise RuntimeError("table unreadable")
+
+    a._loader = broken
+    for _ in range(20):
+        a.check(UA, NAV, "/")
+    # Precondition met (the stale path brought one read forward), and a
+    # failing read still costs one per period, not one per request.
+    assert calls == 1
+
+
+def test_stale_budget_rule_does_not_hide_a_later_deny(tmp_path):
+    z = _row(3, "z", 1, mode="deny", sec_fetch_mode="navigate")
+    a, _ = _stale_pair(tmp_path, extra=(z,))
+    assert a._rules[0].name == "x" and a._rules[1].matches(UA, NAV, "/")
+    a._loader = lambda: (_ for _ in ()).throw(RuntimeError("down"))
+    assert a.check(UA, NAV, "/") == ("z", DENIED)
+
+
+def test_unbudgeted_rule_does_not_hide_a_later_deny(tmp_path, caplog):
+    rows = [
+        _row(1, "x", SLOTS + 5, mode="budget", per_minute=60, sec_fetch_site="none"),
+        _row(3, "z", 1, mode="deny", sec_fetch_mode="navigate"),
+    ]
+    gate = _gate(rows, path=str(tmp_path / "r"))
+    with caplog.at_level(logging.WARNING, "mimir.web.traffic_gate"):
+        assert gate.check(UA, NAV, "/") == ("z", DENIED)
+    assert any("not budgeted" in r.getMessage() for r in caplog.records)
+
+
+def test_stale_charge_after_install_keeps_the_new_set(tmp_path):
+    a, _ = _stale_pair(tmp_path)
+    old = a._rules[0]
+    a._loader = lambda: [
+        _Rule.from_row(_row(2, "y", 0, mode="budget", per_minute=60, path_prefix="/y/"))
+    ]
+    a._refresh()
+    new, due = list(a._rules), a._next_refresh
+    assert old not in new  # precondition: the in-flight copy is gone
+    assert a._charge(old) is None
+    assert a._rules == new
+    assert a._next_refresh == due  # no extra re-read forced

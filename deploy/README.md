@@ -163,6 +163,7 @@ The task service runs [scheduler.sh](scheduler.sh). Configure these on
 | `UPDATE_MAINLINE_EVERY` | 600 | Refresh tracked trees and MAINTAINERS |
 | `ANALYZE_FULL_EVERY` | 604800 | Planner statistics refresh |
 | `VACUUM_EVERY` | 604800 | Database compaction |
+| `TRAFFIC_PRUNE_EVERY` | 3600 | Remove request-class rules past retention |
 
 Successful task times persist under `/data/.last_*`, so restarts do not reset
 long cadences. Failures remain eligible for retry. Set `SCHEDULER_VERBOSE=-v`
@@ -197,6 +198,8 @@ path, status, duration, client IP, user agent and referrer, it records:
 | `purpose` | `Purpose` |
 | `sec_purpose` | `Sec-Purpose` |
 | `country` | `CF-IPCountry` |
+| `rule` | Name of the [request class](#request-classes) that matched, or `null` |
+| `rule_action` | What that class did: `observed`, `admitted`, `refused` (429) or `denied` (403) |
 | `response_bytes` | Known response body length before proxy compression |
 
 The `query` field preserves parameter order, repeated parameters and percent
@@ -409,6 +412,44 @@ bucket per worker, with the deferred count split by the bucket that refused:
 `pool=` the unlisted pool; the header bucket's line reads `matched on request
 headers, not User-Agent` instead of `crawler=<name>`) and adjust. Crawlers slow down on
 `429`, so the rate should settle near the budget.
+
+## Request classes
+
+The crawler budget keys on a declared User-Agent. A client that presents as
+a browser and spreads its requests over many addresses passes it, and a
+per-address limit cannot see it either. It usually still sends one fixed
+header shape, which a request class names:
+
+```sh
+mimir admin traffic add night-shape --sec-fetch-site none --referrer absent \
+    --accept-language xx --path-not /static/            # observe (default)
+mimir admin traffic list                                 # state, mode, expiry
+mimir admin traffic update night-shape --mode budget --per-minute 120
+mimir admin traffic update night-shape --mode deny
+mimir admin traffic update night-shape --lifetime 7d     # re-arm from now
+mimir admin traffic disable night-shape
+```
+
+Set fields are ANDed and compared as exact values (`Sec-Fetch-*` ignoring
+case, `--ua-contains` and the path options as substring and prefix); there are
+no regexes. The first
+matching rule in creation order wins. A new rule observes, so start there and
+read the access log's `rule` and `rule_action` fields before budgeting or
+denying. A budget is one bucket shared by every web worker on the host through
+the same directory as the crawler budget (`CRAWLER_BUDGET_SHARED_DIR`), with
+the same per-worker fallback. Declared crawlers (whether or not the crawler
+budget is on), requests the crawler budget's header bucket takes,
+`/robots.txt`, sitemaps, health checks and static files never reach a rule.
+
+A rule stops applying at its `disable_at`, 7 days after `add` by default, and
+the scheduler deletes it 7 days after that; until then `update --lifetime`
+revives it. `--no-expiry` keeps a rule indefinitely. At most 16 rules exist at
+once. Changing a budget rule's mode drops its rate.
+
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `TRAFFIC_RULES_ENABLED` | `false` | Master switch, on the web tier |
+| `TRAFFIC_RULES_REFRESH_SEC` | 30 | How often each worker re-reads the rules; an edit applies within this |
 
 ## Reverse proxy
 
