@@ -340,6 +340,33 @@ def test_header_bucket_request_is_charged_once(client, monkeypatch):
     )
 
 
+def test_client_hint_contradiction_is_charged_once(client, monkeypatch):
+    # The hook must hand the hint to both owns() and check(): a request the
+    # crawler gate charged and a rule also charged would pay twice.
+    tr.add_rule(
+        "android-shape",
+        {"mode": "budget", "per_minute": 600, "ua_contains": ["Android"]},
+    )
+    gate = _install(monkeypatch, crawler_total=100, impossible_headers_pct=100)
+    crawler = hooks._crawler_gate
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Linux; Android 14) ExampleBrowser/1.0",
+        "Sec-CH-UA-Platform": '"Windows"',
+    }
+    assert client.get("/", headers=headers).status_code == 200
+    imp = crawler._impossible
+    assert imp.tokens < imp.capacity  # precondition: the crawler gate charged it
+    assert gate._buckets.get(0) is None or (
+        gate._buckets[0].tokens == gate._buckets[0].capacity
+    )
+    # And a consistent one goes to the rule, not the crawler gate.
+    before = imp.tokens
+    headers["Sec-CH-UA-Platform"] = '"Android"'
+    assert client.get("/", headers=headers).status_code == 200
+    assert imp.tokens >= before
+    assert gate._buckets[0].tokens < gate._buckets[0].capacity
+
+
 def test_stale_worker_charges_nothing_into_a_reused_slot(tmp_path):
     path = str(tmp_path / "rules")
     clock = Clock()
