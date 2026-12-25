@@ -92,14 +92,20 @@ def test_match(match, headers, path, hit):
 
 
 def test_match_is_linear_on_hostile_user_agents():
-    # The needle almost matches everywhere; quadratic search would take
-    # minutes on this, the gate must not.
-    rule = _Rule.from_row(_row(ua_contains=["a" * 200 + "b"] * 32))
+    # The needle almost matches everywhere, at the longest needle and the
+    # most of them the validator allows (512 bytes, 32). A naive search
+    # costs needle length times UA length and takes seconds here; the gate's
+    # `in` is linear and takes milliseconds. Measured 2026-12-25 on a laptop:
+    # 0.009 s for these 2 rounds against 2.2 s for a slice-compare search.
+    # CI ran an earlier form of this test about 11x slower, hence the bound.
+    needles = ["a" * 511 + "b"] * tr._MAX_LIST
+    assert len(needles[0]) == tr._MAX_UA  # precondition: the real worst case
+    rule = _Rule.from_row(_row(ua_contains=needles))
     ua = "a" * 400_000
     start = time.perf_counter()
-    for _ in range(50):
+    for _ in range(2):
         assert not rule.matches(ua, {}, "/")
-    assert time.perf_counter() - start < 2
+    assert time.perf_counter() - start < 1
 
 
 # ----- modes, order, lifecycle -------------------------------------------
