@@ -256,7 +256,7 @@ over its budget, with no database or render work. It is off by default.
 | `CRAWLER_DEFAULT_UA_PCT` | `10` | Share for a recognised crawler with no entry in `CRAWLER_UA_BUDGETS` |
 | `CRAWLER_UNLISTED_POOL_PCT` | `30` | Percentage of the global budget that all unlisted crawlers share between them, on top of their own share |
 | `CRAWLER_UA_MARKERS` | `["bot", "crawler", "spider", "curl", "wget", "python-requests", "undici", "node-fetch", "axios", "go-http-client", "okhttp", "lightpanda", "search", "crawl"]` | JSON array; a product token ending in one of these plus a slash, or a whole `User-Agent` equal to one, marks a crawler |
-| `CRAWLER_IMPOSSIBLE_HEADERS_PCT` | `1` | Percentage of the global budget for the one shared bucket of requests with `Sec-Fetch-Site: none` and a `Referer`; `0` turns it off |
+| `CRAWLER_IMPOSSIBLE_HEADERS_PCT` | `1` | Percentage of the global budget for the one shared bucket of requests whose headers no browser sends (`Sec-Fetch-Site: none` with a `Referer`, or client hints naming a different OS than the `User-Agent`); `0` turns it off |
 | `CRAWLER_RETRY_AFTER_SEC` | `120` | Seconds sent in `Retry-After` |
 
 The defaults are the heavy known crawlers that name themselves in the
@@ -335,7 +335,23 @@ A request that did not name a crawler in its `User-Agent` but sends
 all such requests. `none` means a user-initiated navigation (a typed URL or a
 bookmark), and a browser sends no `Referer` on one, so a real reader almost
 never matches (8 requests in three days outside the crawl pools, #903); the
-pair is a client faking a click. It charges the global bucket but
+pair is a client faking a click.
+
+The same bucket holds client hints that contradict the `User-Agent`: an
+Android `User-Agent` whose `Sec-CH-UA-Platform` is not `"Android"`, or a
+Windows one whose platform is not `"Windows"`. That is a client that rewrote
+its `User-Agent` string and kept its real hints. Only those two pairings are
+judged, and only when the hint is present: Firefox and Safari send no client
+hints, Android's "request desktop site" sends a Linux `User-Agent` with
+platform `"Android"`, and Android tablets send `Sec-CH-UA-Mobile: ?0`, so none
+of those is a contradiction. On a day of production browser traffic
+(2026-12-23, 54,601 requests) the check matched none. Any real reader who does
+match is refused nearly every time while the bucket is busy, since the whole
+class shares a few requests a minute; a browser extension that rewrites the
+`User-Agent` but not the client hints is the likely case. The deferral log line
+names the bucket, `rule="(impossible headers)"`, for both cases.
+
+The bucket charges the global bucket but
 not the unlisted pool, and a declared crawler keeps its own bucket. Like the
 rest of the gate it does nothing while the global budget is `0`.
 
