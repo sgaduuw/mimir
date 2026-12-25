@@ -121,11 +121,15 @@ the cap, a further new token shares ONE overflow bucket at the default
 percentage, so a flood of invented crawler names is throttled together
 instead of each getting a fresh bucket.
 
-A request that did not identify a crawler in its User-Agent but sends
-`Sec-Fetch-Site: none` with a `Referer` (#903) is held in ONE small shared
-bucket, `crawler_impossible_headers_pct` of the global. `none` marks a
-user-initiated navigation (typed URL, bookmark), and a browser sends no
-Referer on one, so the pair is a client faking a click. It charges the
+A request that did not identify a crawler in its User-Agent but sends a
+header set no browser sends is held in ONE small shared bucket,
+`crawler_impossible_headers_pct` of the global. Two cases. `Sec-Fetch-Site:
+none` with a `Referer` (#903): `none` marks a user-initiated navigation
+(typed URL, bookmark), and a browser sends no Referer on one, so the pair
+is a client faking a click. And client hints that contradict the
+User-Agent: an Android or Windows UA whose `Sec-CH-UA-Platform` names
+another OS is a client that rewrote its UA string and kept its real
+hints. `impossible_headers` decides both, for `owns` and `check`. It charges the
 global bucket like a listed crawler, not the unlisted pool. A declared
 crawler keeps its own bucket. Its log line says the match was on request
 headers, not the User-Agent.
@@ -230,9 +234,35 @@ def _self_described_key(ua: str) -> str | None:
     return None
 
 
-def impossible_headers(sec_fetch_site: str | None, referer: str | None) -> bool:
-    """`Sec-Fetch-Site: none` (a user-initiated navigation) with a Referer."""
-    return bool(referer) and (sec_fetch_site or "").lower() == "none"
+# The OS a User-Agent names, and the one `Sec-CH-UA-Platform` must then
+# report. Only pairings no real browser breaks: Android's "request desktop
+# site" sends a Linux UA with platform "Android", so Linux is not judged,
+# and Sec-CH-UA-Mobile is not either (Android tablets send ?0).
+_UA_PLATFORMS = (("Android", "android"), ("Windows NT", "windows"))
+
+
+def impossible_headers(
+    sec_fetch_site: str | None,
+    referer: str | None,
+    *,
+    user_agent: str | None = None,
+    platform: str | None = None,
+) -> bool:
+    """A header set no real browser sends: `Sec-Fetch-Site: none` (a
+    user-initiated navigation) with a Referer, or client hints naming a
+    different OS than the User-Agent (a client that rewrote its UA string
+    and left the hints alone). Firefox and Safari send no client hints, so
+    an absent or empty platform is never judged. `in` is linear, and
+    gunicorn caps a header line, so the UA needs no truncation here."""
+    if referer and (sec_fetch_site or "").lower() == "none":
+        return True
+    reported = (platform or "").strip().strip('"').lower()
+    if not reported or not user_agent:
+        return False
+    for token, expected in _UA_PLATFORMS:
+        if token in user_agent:
+            return reported != expected
+    return False
 
 
 def shared_dir() -> str:
@@ -537,13 +567,17 @@ class CrawlerBudget:
         user_agent: str | None,
         sec_fetch_site: str | None,
         referer: str | None,
+        platform: str | None = None,
     ) -> bool:
         """Whether this request belongs to the crawler gate: a declared
         crawler whatever the budget switch says, or the header bucket's
         case while that bucket is on. Request classes take what it does
         not own, so no request is charged by both."""
         return self.classify(user_agent) is not None or bool(
-            self._impossible and impossible_headers(sec_fetch_site, referer)
+            self._impossible
+            and impossible_headers(
+                sec_fetch_site, referer, user_agent=user_agent, platform=platform
+            )
         )
 
     def classify(self, user_agent: str | None) -> str | None:
@@ -597,6 +631,7 @@ class CrawlerBudget:
         user_agent: str | None,
         sec_fetch_site: str | None = None,
         referer: str | None = None,
+        platform: str | None = None,
     ) -> str | None:
         """Return the bucket key when the request must be refused; None
         when it passes (not gated, or admitted and charged)."""
@@ -604,7 +639,9 @@ class CrawlerBudget:
         if (
             key is None
             and self._impossible
-            and impossible_headers(sec_fetch_site, referer)
+            and impossible_headers(
+                sec_fetch_site, referer, user_agent=user_agent, platform=platform
+            )
         ):
             key = IMPOSSIBLE_KEY
         with self._lock:
