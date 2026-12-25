@@ -276,13 +276,14 @@ def _crawler_budget_gate():
         return None
     h = request.headers
     ua = h.get("User-Agent")
-    if _crawler_gate.check(ua, h.get("Sec-Fetch-Site"), h.get("Referer")) is not None:
+    # One tuple for both calls: owns() and check() must judge the same
+    # headers, or a request could be charged by both gates or by neither.
+    seen = (ua, h.get("Sec-Fetch-Site"), h.get("Referer"), h.get("Sec-CH-UA-Platform"))
+    if _crawler_gate.check(*seen) is not None:
         return _refusal(429, "Too Many Requests\n", _crawler_gate.retry_after_sec)
-    # A declared crawler (budget on or off) and the header bucket's case
+    # A declared crawler (budget on or off) and the header bucket's cases
     # answer to the crawler gate only; request classes take the rest.
-    if not _traffic_gate.enabled or _crawler_gate.owns(
-        ua, h.get("Sec-Fetch-Site"), h.get("Referer")
-    ):
+    if not _traffic_gate.enabled or _crawler_gate.owns(*seen):
         return None
     verdict = _traffic_gate.check(ua, h, request.path)
     if verdict is None:

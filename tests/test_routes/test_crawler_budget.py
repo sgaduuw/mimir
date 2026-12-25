@@ -1115,6 +1115,120 @@ def test_exempt_endpoints_are_never_gated_on_impossible_headers(
     assert client.get(path, headers=h).status_code != 429
 
 
+# Client hints that contradict the User-Agent: a UA naming one OS while
+# `Sec-CH-UA-Platform` names another is a client that rewrote its UA and
+# left the hints alone. Only judged when the hint is present (Firefox and
+# Safari send none), and only for the two pairings no real browser breaks.
+ANDROID = (
+    "Mozilla/5.0 (Linux; Android 14; ExamplePhone) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/150.0.0.0 Mobile Safari/537.36"
+)
+WINDOWS = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36"
+)
+LINUX_DESKTOP = (
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36"
+)
+MAC = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36"
+)
+
+
+@pytest.mark.parametrize(
+    "ua, platform, matches",
+    [
+        # Contradictions.
+        (ANDROID, '"Windows"', True),
+        (ANDROID, '"macOS"', True),
+        (ANDROID, '"Linux"', True),
+        (WINDOWS, '"Android"', True),
+        (WINDOWS, '"macOS"', True),
+        # Real readers: matching hints, in any casing or quoting.
+        (ANDROID, '"Android"', False),
+        (ANDROID, "Android", False),
+        (ANDROID, ' "android" ', False),
+        (WINDOWS, '"Windows"', False),
+        # Android "request desktop site": a Linux UA reporting Android.
+        (LINUX_DESKTOP, '"Android"', False),
+        # OSes this check does not judge.
+        (MAC, '"Windows"', False),
+        (LINUX_DESKTOP, '"Windows"', False),
+        # No hint (Firefox, Safari) or an empty one: nothing to compare.
+        (ANDROID, None, False),
+        (ANDROID, "", False),
+        (ANDROID, '""', False),
+        (WINDOWS, None, False),
+        (None, '"Windows"', False),
+    ],
+)
+def test_client_hint_contradiction_predicate(ua, platform, matches):
+    assert (
+        crawler_budget.impossible_headers(None, None, user_agent=ua, platform=platform)
+        is matches
+    )
+
+
+def test_fetch_metadata_case_still_holds_without_client_hints():
+    assert crawler_budget.impossible_headers(
+        "none", "https://example.org/", user_agent=ANDROID, platform=None
+    )
+
+
+CONTRADICTION = {"platform": '"Windows"'}
+
+
+def test_client_hint_contradiction_shares_the_header_bucket():
+    gate = _gate(Clock(), total=1200)  # 1% = 12 a minute, capacity 2
+    assert gate.check(ANDROID, **CONTRADICTION) is None
+    # A Fetch Metadata case draws on the same bucket, so it is now last.
+    assert gate.check(BROWSER, **IMPOSSIBLE) is None
+    assert gate.check(ANDROID, **CONTRADICTION) == crawler_budget.IMPOSSIBLE_KEY
+    assert gate.check(BROWSER, **IMPOSSIBLE) == crawler_budget.IMPOSSIBLE_KEY
+    assert len(gate._unlisted) == 0
+    # A consistent Android reader is never charged.
+    assert all(gate.check(ANDROID, platform='"Android"') is None for _ in range(50))
+
+
+@pytest.mark.parametrize(
+    "total, pct", [(0, 1), (1200, 0)], ids=["budget-off", "bucket-off"]
+)
+def test_client_hint_contradiction_follows_the_bucket_switches(total, pct):
+    gate = _gate(Clock(), total=total, impossible_headers_pct=pct)
+    assert all(gate.check(ANDROID, **CONTRADICTION) is None for _ in range(500))
+    assert gate.owns(ANDROID, None, None, '"Windows"') is False
+
+
+def test_owns_follows_the_client_hint_contradiction():
+    gate = _gate(Clock(), total=1200)
+    assert gate.owns(ANDROID, None, None, '"Windows"') is True
+    assert gate.owns(ANDROID, None, None, '"Android"') is False
+    assert gate.owns(ANDROID, None, None, None) is False
+
+
+def test_declared_crawler_keeps_its_own_bucket_when_hints_contradict():
+    gate = _gate(Clock(), total=1200, impossible_headers_pct=50)
+    applebot_android = APPLEBOT + " (Linux; Android 14)"
+    assert gate.check(applebot_android, **CONTRADICTION) is None
+    assert gate.check(applebot_android, **CONTRADICTION) is None
+    assert gate.check(applebot_android, **CONTRADICTION) == "Applebot"
+
+
+def test_client_hint_contradiction_route_gets_429(client, monkeypatch):
+    _install(monkeypatch, _gate(Clock(), total=1200))
+    bad = {"User-Agent": ANDROID, "Sec-CH-UA-Platform": '"Windows"'}
+    good = {"User-Agent": ANDROID, "Sec-CH-UA-Platform": '"Android"'}
+    assert client.get("/", headers=bad).status_code == 200
+    assert client.get("/", headers=bad).status_code == 200
+    r = client.get("/", headers=bad)
+    assert r.status_code == 429
+    assert r.headers["Retry-After"] == "120"
+    for _ in range(5):
+        assert client.get("/", headers=good).status_code == 200
+
+
 def _warnings(fn):
     seen = []
 
@@ -1145,11 +1259,25 @@ def test_header_bucket_log_line_says_headers_not_user_agent():
     pid = os.getpid()
     assert _warnings(run) == [
         "crawler budget: matched on request headers, not User-Agent: "
-        f'rule="Sec-Fetch-Site: none with Referer" deferred=1 own=1 global=0 pool=0 '
+        f'rule="(impossible headers)" deferred=1 own=1 global=0 pool=0 '
         f"pid={pid}",
         "crawler budget: matched on request headers, not User-Agent: "
-        f'rule="Sec-Fetch-Site: none with Referer" deferred=2 own=2 global=0 pool=0 '
+        f'rule="(impossible headers)" deferred=2 own=2 global=0 pool=0 '
         f"pid={pid}",
+    ]
+
+
+def test_contradiction_log_line_does_not_name_the_fetch_metadata_rule():
+    gate = _gate(Clock(), total=1200)
+
+    def run():
+        for _ in range(3):  # capacity 2: the third is deferred and logged
+            gate.check(ANDROID, platform='"Windows"')
+
+    assert _warnings(run) == [
+        "crawler budget: matched on request headers, not User-Agent: "
+        f'rule="(impossible headers)" deferred=1 own=1 global=0 pool=0 '
+        f"pid={os.getpid()}"
     ]
 
 

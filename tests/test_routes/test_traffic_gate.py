@@ -92,14 +92,20 @@ def test_match(match, headers, path, hit):
 
 
 def test_match_is_linear_on_hostile_user_agents():
-    # The needle almost matches everywhere; quadratic search would take
-    # minutes on this, the gate must not.
-    rule = _Rule.from_row(_row(ua_contains=["a" * 200 + "b"] * 32))
+    # The needle almost matches everywhere, at the longest needle and the
+    # most of them the validator allows (512 bytes, 32). A naive search
+    # costs needle length times UA length and takes seconds here; the gate's
+    # `in` is linear and takes milliseconds. Measured 2026-12-25 on a laptop:
+    # 0.009 s for these 2 rounds against 2.2 s for a slice-compare search.
+    # CI ran an earlier form of this test about 11x slower, hence the bound.
+    needles = ["a" * 511 + "b"] * tr._MAX_LIST
+    assert len(needles[0]) == tr._MAX_UA  # precondition: the real worst case
+    rule = _Rule.from_row(_row(ua_contains=needles))
     ua = "a" * 400_000
     start = time.perf_counter()
-    for _ in range(50):
+    for _ in range(2):
         assert not rule.matches(ua, {}, "/")
-    assert time.perf_counter() - start < 2
+    assert time.perf_counter() - start < 1
 
 
 # ----- modes, order, lifecycle -------------------------------------------
@@ -332,6 +338,33 @@ def test_header_bucket_request_is_charged_once(client, monkeypatch):
     assert gate._buckets.get(0) is None or (
         gate._buckets[0].tokens == gate._buckets[0].capacity
     )
+
+
+def test_client_hint_contradiction_is_charged_once(client, monkeypatch):
+    # The hook must hand the hint to both owns() and check(): a request the
+    # crawler gate charged and a rule also charged would pay twice.
+    tr.add_rule(
+        "android-shape",
+        {"mode": "budget", "per_minute": 600, "ua_contains": ["Android"]},
+    )
+    gate = _install(monkeypatch, crawler_total=100, impossible_headers_pct=100)
+    crawler = hooks._crawler_gate
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Linux; Android 14) ExampleBrowser/1.0",
+        "Sec-CH-UA-Platform": '"Windows"',
+    }
+    assert client.get("/", headers=headers).status_code == 200
+    imp = crawler._impossible
+    assert imp.tokens < imp.capacity  # precondition: the crawler gate charged it
+    assert gate._buckets.get(0) is None or (
+        gate._buckets[0].tokens == gate._buckets[0].capacity
+    )
+    # And a consistent one goes to the rule, not the crawler gate.
+    before = imp.tokens
+    headers["Sec-CH-UA-Platform"] = '"Android"'
+    assert client.get("/", headers=headers).status_code == 200
+    assert imp.tokens >= before
+    assert gate._buckets[0].tokens < gate._buckets[0].capacity
 
 
 def test_stale_worker_charges_nothing_into_a_reused_slot(tmp_path):

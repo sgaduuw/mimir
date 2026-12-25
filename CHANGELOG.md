@@ -11,6 +11,12 @@ changes, not internal refactors. Categories: **Added**,
 
 ## [Unreleased]
 
+## [5.18.0], 2026-12-25
+
+### Changed
+
+- The crawler gate's impossible-headers bucket (`CRAWLER_IMPOSSIBLE_HEADERS_PCT`) now also holds requests whose client hints contradict their `User-Agent`: an Android `User-Agent` whose `Sec-CH-UA-Platform` is not `"Android"`, or a Windows one whose platform is not `"Windows"`. A client that rewrites only its `User-Agent` string can no longer escape the bucket by picking an Android or Windows one; other operating systems are not judged. Requests without the hint (Firefox, Safari) are never judged, and Android's "request desktop site" and Android tablets do not match. No new setting; the bucket stays off while the global crawler budget is `0`. Request classes no longer see these requests, since the crawler gate owns them. The bucket's deferral log line now reads `rule="(impossible headers)"` for both cases instead of naming the `Sec-Fetch-Site` one.
+
 ## [5.17.0], 2026-12-25
 
 ### Added
@@ -7072,7 +7078,7 @@ indexer line (post-rewrite from the early NNTP/mongo prototype).
 - `git clone` argv hardened against manifest-driven injection.
 - Pinned CDN assets with SRI hashes.
 
-[Unreleased]: https://github.com/sgaduuw/mimir/compare/v5.17.0...HEAD
+[Unreleased]: https://github.com/sgaduuw/mimir/compare/v5.18.0...HEAD
 [3.11.1]: https://github.com/sgaduuw/mimir/releases/tag/v3.11.1
 [3.11.0]: https://github.com/sgaduuw/mimir/releases/tag/v3.11.0
 [3.10.1]: https://github.com/sgaduuw/mimir/releases/tag/v3.10.1
