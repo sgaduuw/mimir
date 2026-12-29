@@ -90,7 +90,7 @@ class _Rule:
         return float(self.id), float(self.created_at)
 
     def matches(
-        self, ua: str, h: Mapping[str, str], path: str, query: str = ""
+        self, ua: str, h: Mapping[str, str], path: str, self_ref: bool = False
     ) -> bool:
         """Every set field must hold. Equality, `in` and `startswith`
         only: linear in the header length whatever a client sends."""
@@ -113,7 +113,7 @@ class _Rule:
             if field is not None and (h.get(header) or "").lower() != field:
                 return False
         if self.referrer == "self":
-            if not _refers_to_itself(h.get("Referer"), path, query):
+            if not self_ref:
                 return False
         elif self.referrer is not None and (self.referrer == "present") != bool(
             h.get("Referer")
@@ -124,21 +124,31 @@ class _Rule:
         return not (self.path_not is not None and path.startswith(self.path_not))
 
 
-def _refers_to_itself(referer: str | None, path: str, query: str) -> bool:
-    """Whether the Referer names the requested page: same path and query.
-    `path` is Werkzeug's decoded `request.path` and the Referer arrives
-    encoded, so it is unquoted the same way; `query` is the raw query
-    string on both sides. The host is not compared: the page is what a
-    self-referring retry repeats, and a foreign page at the same path and
-    query is not a case worth a host check. Unparseable means no match,
-    so the rule fails open."""
-    if not referer:
+def _refers_to_itself(
+    referer: str | None, site_host: str, path: str, query: str
+) -> bool:
+    """Whether the Referer names the requested page: this site's host, same
+    path and query. `path` is Werkzeug's decoded `request.path` and the
+    Referer arrives encoded, so it is unquoted the same way; `query` is
+    the raw query string on both sides.
+
+    The host is compared because browsers cut a cross-origin Referer to
+    the bare origin by default, which reads as path "/" and so would class
+    every outside link to the home page as a reload. It is the host of
+    SITE_BASE_URL, the address the site gives itself, not the Host header,
+    which the proxies in front decide. Without SITE_BASE_URL, or with an
+    unparseable Referer, nothing matches: the rule fails open."""
+    if not referer or not site_host:
         return False
     try:
         ref = urlsplit(referer)
     except ValueError:
         return False
-    return unquote(ref.path) == path and ref.query == query
+    return (
+        ref.netloc.lower() == site_host
+        and unquote(ref.path) == path
+        and ref.query == query
+    )
 
 
 def _tag(slot: int) -> int:
@@ -164,6 +174,7 @@ class TrafficGate:
         refresh_sec: float,
         shared_path: str | None = None,
         split: int = 1,
+        site_host: str = "",
         loader: Callable[[], list[_Rule]] = _load_rules,
         clock: Callable[[], float] = time.monotonic,
         wall: Callable[[], float] = time.time,
@@ -171,6 +182,7 @@ class TrafficGate:
         self.enabled = enabled
         self._refresh_sec = refresh_sec
         self._split = split
+        self._site_host = site_host
         self._loader = loader
         self._clock = clock
         self._wall = wall
@@ -190,6 +202,7 @@ class TrafficGate:
                 refresh_sec=s.traffic_rules_refresh_sec,
                 shared_path=path,
                 split=split,
+                site_host=urlsplit(s.site_base_url).netloc.lower(),
             )
 
         if not s.traffic_rules_enabled:
@@ -281,8 +294,11 @@ class TrafficGate:
         if self._clock() >= self._next_refresh:
             self._refresh()
         ua = user_agent or ""
+        self_ref = _refers_to_itself(
+            headers.get("Referer"), self._site_host, path, query
+        )
         for rule in self._rules:
-            if not rule.matches(ua, headers, path, query):
+            if not rule.matches(ua, headers, path, self_ref):
                 continue
             if rule.mode == "observe":
                 return rule.name, OBSERVED

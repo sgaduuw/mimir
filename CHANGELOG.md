@@ -13,7 +13,7 @@ changes, not internal refactors. Categories: **Added**,
 
 ### Added
 
-- Request classes can match `--referrer self`: a `Referer` naming the requested page itself (same path and query string; the host is not compared), alongside `absent` and `present`. It tells a page reloaded or retried in place apart from a click on a link to it. A `Referer` that cannot be parsed does not match. No migration.
+- Request classes can match `--referrer self`, alongside `absent` and `present`: a `Referer` naming the requested page itself, meaning the host of `SITE_BASE_URL` and the same path and query string. It tells a page reloaded or retried in place apart from a click on a link to it. The host is checked because browsers cut a cross-origin `Referer` to the bare origin, which would otherwise read as a reload of the home page. Without `SITE_BASE_URL`, or with a `Referer` that cannot be parsed, `self` matches nothing. No migration.
 
 ## [5.18.0], 2026-12-25
 
