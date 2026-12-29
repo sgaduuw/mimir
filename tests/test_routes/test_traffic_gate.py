@@ -21,6 +21,7 @@ from mimir.web.traffic_gate import (
     OBSERVED,
     REFUSED,
     TrafficGate,
+    _refers_to_itself,
     _Rule,
 )
 
@@ -89,6 +90,101 @@ def _gate(rows, clock=None, path=None, refresh=30, **kw):
 def test_match(match, headers, path, hit):
     rule = _Rule.from_row(_row(**match))
     assert rule.matches(UA, headers, path) is hit
+
+
+SELF = {"referrer": "self"}
+HOST = "archive.example"
+ORIGIN = "https://" + HOST
+
+
+@pytest.mark.parametrize(
+    "referer,path,query,hit",
+    [
+        (ORIGIN + "/lkml/2026/1/2", "/lkml/2026/1/2", "", True),
+        ("https://ARCHIVE.example/lkml/", "/lkml/", "", True),
+        # Another site's page at the same address is a link, not a reload.
+        ("https://other.example/lkml/2026/1/2", "/lkml/2026/1/2", "", False),
+        # Browsers cut a cross-origin Referer to the origin by default.
+        ("https://other.example/", "/", "", False),
+        (ORIGIN + "/", "/", "", True),
+        (ORIGIN + "/lkml/2026/1/2", "/lkml/2026/1/3", "", False),
+        (ORIGIN + "/lkml/?page=2", "/lkml/", "page=2", True),
+        (ORIGIN + "/lkml/?page=2", "/lkml/", "page=3", False),
+        (ORIGIN + "/lkml/?page=2", "/lkml/", "", False),
+        (ORIGIN + "/lkml/", "/lkml/", "page=2", False),
+        # Werkzeug hands the hook a decoded path; the Referer stays encoded.
+        (ORIGIN + "/lkml/a%20b", "/lkml/a b", "", True),
+        (ORIGIN + "/lkml/a%20b", "/lkml/a%20b", "", False),
+        # The query is raw on both sides: never decoded.
+        (ORIGIN + "/s?q=a%20b", "/s", "q=a%20b", True),
+        (ORIGIN + "/s?q=a%20b", "/s", "q=a b", False),
+        # Unparseable (an unclosed IPv6 bracket): no match, fail open.
+        ("https://[::1/lkml/", "/lkml/", "", False),
+        ("", "/lkml/", "", False),
+        (None, "/lkml/", "", False),
+    ],
+)
+def test_refers_to_itself(referer, path, query, hit):
+    assert _refers_to_itself(referer, HOST, path, query) is hit
+
+
+def test_refers_to_itself_needs_a_site_host():
+    # Without SITE_BASE_URL there is no host to compare: fail open.
+    assert _refers_to_itself(ORIGIN + "/x", HOST, "/x", "") is True  # precondition
+    assert _refers_to_itself(ORIGIN + "/x", "", "/x", "") is False
+    # A host-less (relative) Referer would otherwise equal the empty host.
+    assert _refers_to_itself("/x", "", "/x", "") is False
+
+
+@pytest.mark.parametrize(
+    "base,host",
+    [
+        ("https://Archive.example/", HOST),
+        ("https://archive.example \n", HOST),
+        # The port stays: a Referer names it whenever the URL has one.
+        ("http://localhost:5000", "localhost:5000"),
+        ("", ""),
+    ],
+)
+def test_site_host_comes_from_site_base_url(base, host):
+    assert TrafficGate.from_settings(Settings(site_base_url=base))._site_host == host
+
+
+def test_ported_site_host_needs_the_port():
+    ref = "http://localhost:5000/x"
+    assert _refers_to_itself(ref, "localhost:5000", "/x", "") is True
+    assert _refers_to_itself(ref, "localhost", "/x", "") is False
+
+
+def test_enabled_gate_warns_when_self_cannot_match(monkeypatch, caplog):
+    monkeypatch.setattr(crawler_budget, "shared_dir", lambda: "/nonexistent-dir")
+    with caplog.at_level(logging.WARNING, logger="mimir.web.traffic_gate"):
+        TrafficGate.from_settings(Settings(traffic_rules_enabled=True))
+    assert any("referrer=self match nothing" in r.message for r in caplog.records)
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="mimir.web.traffic_gate"):
+        TrafficGate.from_settings(
+            Settings(traffic_rules_enabled=True, site_base_url=ORIGIN)
+        )
+    assert not any("referrer=self" in r.message for r in caplog.records)
+
+
+@pytest.mark.parametrize("self_ref", [True, False])
+def test_match_referrer_self(self_ref):
+    rule = _Rule.from_row(_row(**SELF))
+    assert rule.matches(UA, NAV, "/", self_ref) is self_ref
+
+
+def test_hook_matches_a_self_referrer_with_its_query(client, monkeypatch, access_lines):
+    tr.add_rule("retry", {"mode": "deny", "referrer": "self"})
+    _install(monkeypatch)
+    page = "/lkml/?page=2"
+    ua = {"User-Agent": UA}
+    assert client.get(page, headers={**ua, "Referer": ORIGIN + page}).status_code == 403
+    other = {**ua, "Referer": ORIGIN + "/lkml/?page=3"}
+    assert client.get(page, headers=other).status_code != 403
+    seen = [(line["rule"], line["rule_action"]) for line in access_lines]
+    assert seen == [("retry", DENIED), (None, None)]
 
 
 def test_match_is_linear_on_hostile_user_agents():
@@ -255,7 +351,7 @@ def access_lines():
 
 def _install(monkeypatch, crawler_total=0, **crawler_kw):
     # The real loader against the test database: the read path is in scope.
-    gate = TrafficGate(enabled=True, refresh_sec=30)
+    gate = TrafficGate(enabled=True, refresh_sec=30, site_host=HOST)
     monkeypatch.setattr(hooks, "_traffic_gate", gate)
     monkeypatch.setattr(
         hooks,

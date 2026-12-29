@@ -22,6 +22,7 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import unquote, urlsplit
 
 from mimir.config import Settings
 from mimir.traffic_rules import SLOTS, rule_state
@@ -88,7 +89,9 @@ class _Rule:
         # removed rule's tag cannot reappear on a new one.
         return float(self.id), float(self.created_at)
 
-    def matches(self, ua: str, h: Mapping[str, str], path: str) -> bool:
+    def matches(
+        self, ua: str, h: Mapping[str, str], path: str, self_ref: bool = False
+    ) -> bool:
         """Every set field must hold. Equality, `in` and `startswith`
         only: linear in the header length whatever a client sends."""
         if self.ua_exact is not None and ua not in self.ua_exact:
@@ -109,13 +112,43 @@ class _Rule:
         ):
             if field is not None and (h.get(header) or "").lower() != field:
                 return False
-        if self.referrer is not None and (self.referrer == "present") != bool(
+        if self.referrer == "self":
+            if not self_ref:
+                return False
+        elif self.referrer is not None and (self.referrer == "present") != bool(
             h.get("Referer")
         ):
             return False
         if self.path_prefix is not None and not path.startswith(self.path_prefix):
             return False
         return not (self.path_not is not None and path.startswith(self.path_not))
+
+
+def _refers_to_itself(
+    referer: str | None, site_host: str, path: str, query: str
+) -> bool:
+    """Whether the Referer names the requested page: this site's host, same
+    path and query. `path` is Werkzeug's decoded `request.path` and the
+    Referer arrives encoded, so it is unquoted the same way; `query` is
+    the raw query string on both sides.
+
+    The host is compared because browsers cut a cross-origin Referer to
+    the bare origin by default, which reads as path "/" and so would class
+    every outside link to the home page as a reload. It is the host of
+    SITE_BASE_URL, the address the site gives itself, not the Host header,
+    which the proxies in front decide. Without SITE_BASE_URL, or with an
+    unparseable Referer, nothing matches: the rule fails open."""
+    if not referer or not site_host:
+        return False
+    try:
+        ref = urlsplit(referer)
+    except ValueError:
+        return False
+    return (
+        ref.netloc.lower() == site_host
+        and unquote(ref.path) == path
+        and ref.query == query
+    )
 
 
 def _tag(slot: int) -> int:
@@ -141,6 +174,7 @@ class TrafficGate:
         refresh_sec: float,
         shared_path: str | None = None,
         split: int = 1,
+        site_host: str = "",
         loader: Callable[[], list[_Rule]] = _load_rules,
         clock: Callable[[], float] = time.monotonic,
         wall: Callable[[], float] = time.time,
@@ -148,6 +182,7 @@ class TrafficGate:
         self.enabled = enabled
         self._refresh_sec = refresh_sec
         self._split = split
+        self._site_host = site_host
         self._loader = loader
         self._clock = clock
         self._wall = wall
@@ -161,16 +196,26 @@ class TrafficGate:
 
     @classmethod
     def from_settings(cls, s: Settings) -> TrafficGate:
+        # Stripped as the other SITE_BASE_URL readers do. netloc, not
+        # hostname: a Referer carries the port whenever the URL has one.
+        site_host = urlsplit(s.site_base_url.strip()).netloc.lower()
+
         def build(path: str | None, split: int = 1) -> TrafficGate:
             return cls(
                 enabled=s.traffic_rules_enabled,
                 refresh_sec=s.traffic_rules_refresh_sec,
                 shared_path=path,
                 split=split,
+                site_host=site_host,
             )
 
         if not s.traffic_rules_enabled:
             return build(None)
+        if not site_host:
+            logger.warning(
+                "traffic rules: SITE_BASE_URL has no host; "
+                "rules with referrer=self match nothing"
+            )
         path = None
         try:
             digest = hashlib.sha256(repr(SLOTS).encode()).hexdigest()
@@ -245,7 +290,11 @@ class TrafficGate:
         self._buckets = buckets
 
     def check(
-        self, user_agent: str | None, headers: Mapping[str, str], path: str
+        self,
+        user_agent: str | None,
+        headers: Mapping[str, str],
+        path: str,
+        query: str = "",
     ) -> tuple[str, str] | None:
         """`(rule name, action)` for the first matching active rule, or
         None. A budget rule that admits the request charges its bucket."""
@@ -254,8 +303,11 @@ class TrafficGate:
         if self._clock() >= self._next_refresh:
             self._refresh()
         ua = user_agent or ""
+        self_ref = _refers_to_itself(
+            headers.get("Referer"), self._site_host, path, query
+        )
         for rule in self._rules:
-            if not rule.matches(ua, headers, path):
+            if not rule.matches(ua, headers, path, self_ref):
                 continue
             if rule.mode == "observe":
                 return rule.name, OBSERVED
