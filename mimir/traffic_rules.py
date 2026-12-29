@@ -33,7 +33,7 @@ RETAIN_SEC = 7 * 86_400
 SLOTS = 16
 
 MODES = ("observe", "budget", "deny")
-REFERRER_VALUES = ("absent", "present")
+REFERRER_VALUES = ("absent", "present", "self")
 
 # Short label, printed in every access-log line a rule matches.
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,39}$")

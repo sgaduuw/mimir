@@ -285,7 +285,10 @@ def _crawler_budget_gate():
     # answer to the crawler gate only; request classes take the rest.
     if not _traffic_gate.enabled or _crawler_gate.owns(*seen):
         return None
-    verdict = _traffic_gate.check(ua, h, request.path)
+    # latin-1 maps the raw bytes one to one, as the access line does, so a
+    # Referer's query compares byte for byte.
+    query = request.query_string.decode("latin-1")
+    verdict = _traffic_gate.check(ua, h, request.path, query)
     if verdict is None:
         return None
     g._traffic_rule, action = verdict

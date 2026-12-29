@@ -153,6 +153,13 @@ def _cli(*args):
     return CliRunner().invoke(admin_group, ["traffic", *args])
 
 
+def test_cli_accepts_referrer_self():
+    r = _cli("add", "retry", "--referrer", "self")
+    assert r.exit_code == 0, r.output
+    with SessionLocal() as s:
+        assert tr.get_rule(s, "retry").referrer == "self"
+
+
 def test_cli_add_update_disable_list_remove():
     r = _cli("add", "probe", "--sec-fetch-site", "none", "--referrer", "absent")
     assert r.exit_code == 0, r.output
