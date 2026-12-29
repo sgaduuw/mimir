@@ -11,6 +11,8 @@ changes, not internal refactors. Categories: **Added**,
 
 ## [Unreleased]
 
+## [5.19.0], 2026-12-29
+
 ### Added
 
 - Request classes can match `--referrer self`, alongside `absent` and `present`: a `Referer` naming the requested page itself, meaning the host of `SITE_BASE_URL` and the same path and query string. It tells a page reloaded or retried in place apart from a click on a link to it. The host is checked because browsers cut a cross-origin `Referer` to the bare origin, which would otherwise read as a reload of the home page. Without `SITE_BASE_URL`, or with a `Referer` that cannot be parsed, `self` matches nothing. No migration.
@@ -7082,7 +7084,7 @@ indexer line (post-rewrite from the early NNTP/mongo prototype).
 - `git clone` argv hardened against manifest-driven injection.
 - Pinned CDN assets with SRI hashes.
 
-[Unreleased]: https://github.com/sgaduuw/mimir/compare/v5.18.0...HEAD
+[Unreleased]: https://github.com/sgaduuw/mimir/compare/v5.19.0...HEAD
 [3.11.1]: https://github.com/sgaduuw/mimir/releases/tag/v3.11.1
 [3.11.0]: https://github.com/sgaduuw/mimir/releases/tag/v3.11.0
 [3.10.1]: https://github.com/sgaduuw/mimir/releases/tag/v3.10.1
