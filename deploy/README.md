@@ -457,6 +457,12 @@ the same per-worker fallback. Declared crawlers (whether or not the crawler
 budget is on), requests the crawler budget's header bucket takes,
 `/robots.txt`, sitemaps, health checks and static files never reach a rule.
 
+`--referrer` takes `absent`, `present` or `self`. `self` matches a `Referer`
+naming the requested page itself: the host of `SITE_BASE_URL` with the same
+path and query string, which is what a reload or an in-place retry sends and a
+link click does not. Without `SITE_BASE_URL`, `self` matches nothing, and an
+enabled gate logs a warning saying so at startup.
+
 A rule stops applying at its `disable_at`, 7 days after `add` by default, and
 the scheduler deletes it 7 days after that; until then `update --lifetime`
 revives it. `--no-expiry` keeps a rule indefinitely. At most 16 rules exist at
