@@ -136,10 +136,37 @@ def test_refers_to_itself_needs_a_site_host():
     assert _refers_to_itself("/x", "", "/x", "") is False
 
 
-def test_site_host_comes_from_site_base_url():
-    s = Settings(site_base_url="https://Archive.example/")
-    assert TrafficGate.from_settings(s)._site_host == HOST
-    assert TrafficGate.from_settings(Settings())._site_host == ""
+@pytest.mark.parametrize(
+    "base,host",
+    [
+        ("https://Archive.example/", HOST),
+        ("https://archive.example \n", HOST),
+        # The port stays: a Referer names it whenever the URL has one.
+        ("http://localhost:5000", "localhost:5000"),
+        ("", ""),
+    ],
+)
+def test_site_host_comes_from_site_base_url(base, host):
+    assert TrafficGate.from_settings(Settings(site_base_url=base))._site_host == host
+
+
+def test_ported_site_host_needs_the_port():
+    ref = "http://localhost:5000/x"
+    assert _refers_to_itself(ref, "localhost:5000", "/x", "") is True
+    assert _refers_to_itself(ref, "localhost", "/x", "") is False
+
+
+def test_enabled_gate_warns_when_self_cannot_match(monkeypatch, caplog):
+    monkeypatch.setattr(crawler_budget, "shared_dir", lambda: "/nonexistent-dir")
+    with caplog.at_level(logging.WARNING, logger="mimir.web.traffic_gate"):
+        TrafficGate.from_settings(Settings(traffic_rules_enabled=True))
+    assert any("referrer=self match nothing" in r.message for r in caplog.records)
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="mimir.web.traffic_gate"):
+        TrafficGate.from_settings(
+            Settings(traffic_rules_enabled=True, site_base_url=ORIGIN)
+        )
+    assert not any("referrer=self" in r.message for r in caplog.records)
 
 
 @pytest.mark.parametrize("self_ref", [True, False])

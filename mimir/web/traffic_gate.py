@@ -196,17 +196,26 @@ class TrafficGate:
 
     @classmethod
     def from_settings(cls, s: Settings) -> TrafficGate:
+        # Stripped as the other SITE_BASE_URL readers do. netloc, not
+        # hostname: a Referer carries the port whenever the URL has one.
+        site_host = urlsplit(s.site_base_url.strip()).netloc.lower()
+
         def build(path: str | None, split: int = 1) -> TrafficGate:
             return cls(
                 enabled=s.traffic_rules_enabled,
                 refresh_sec=s.traffic_rules_refresh_sec,
                 shared_path=path,
                 split=split,
-                site_host=urlsplit(s.site_base_url).netloc.lower(),
+                site_host=site_host,
             )
 
         if not s.traffic_rules_enabled:
             return build(None)
+        if not site_host:
+            logger.warning(
+                "traffic rules: SITE_BASE_URL has no host; "
+                "rules with referrer=self match nothing"
+            )
         path = None
         try:
             digest = hashlib.sha256(repr(SLOTS).encode()).hexdigest()
