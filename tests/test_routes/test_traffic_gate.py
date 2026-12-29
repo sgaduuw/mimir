@@ -91,6 +91,47 @@ def test_match(match, headers, path, hit):
     assert rule.matches(UA, headers, path) is hit
 
 
+SELF = {"referrer": "self"}
+ORIGIN = "https://archive.example"
+
+
+@pytest.mark.parametrize(
+    "referer,path,query,hit",
+    [
+        (ORIGIN + "/lkml/2026/1/2", "/lkml/2026/1/2", "", True),
+        # The host is not compared: only path and query identify the page.
+        ("https://other.example/lkml/2026/1/2", "/lkml/2026/1/2", "", True),
+        (ORIGIN + "/lkml/2026/1/2", "/lkml/2026/1/3", "", False),
+        (ORIGIN + "/lkml/?page=2", "/lkml/", "page=2", True),
+        (ORIGIN + "/lkml/?page=2", "/lkml/", "page=3", False),
+        (ORIGIN + "/lkml/?page=2", "/lkml/", "", False),
+        (ORIGIN + "/lkml/", "/lkml/", "page=2", False),
+        # Werkzeug hands the hook a decoded path; the Referer stays encoded.
+        (ORIGIN + "/lkml/a%20b", "/lkml/a b", "", True),
+        (ORIGIN + "/lkml/a%20b", "/lkml/a%20b", "", False),
+        # Unparseable (an unclosed IPv6 bracket): no match, fail open.
+        ("https://[::1/lkml/", "/lkml/", "", False),
+        ("", "/lkml/", "", False),
+    ],
+)
+def test_match_referrer_self(referer, path, query, hit):
+    rule = _Rule.from_row(_row(**SELF))
+    headers = {**NAV, "Referer": referer} if referer else NAV
+    assert rule.matches(UA, headers, path, query) is hit
+
+
+def test_hook_matches_a_self_referrer_with_its_query(client, monkeypatch, access_lines):
+    tr.add_rule("retry", {"mode": "deny", "referrer": "self"})
+    _install(monkeypatch)
+    page = "/lkml/?page=2"
+    ua = {"User-Agent": UA}
+    assert client.get(page, headers={**ua, "Referer": ORIGIN + page}).status_code == 403
+    other = {**ua, "Referer": ORIGIN + "/lkml/?page=3"}
+    assert client.get(page, headers=other).status_code != 403
+    seen = [(line["rule"], line["rule_action"]) for line in access_lines]
+    assert seen == [("retry", DENIED), (None, None)]
+
+
 def test_match_is_linear_on_hostile_user_agents():
     # The needle almost matches everywhere, at the longest needle and the
     # most of them the validator allows (512 bytes, 32). A naive search

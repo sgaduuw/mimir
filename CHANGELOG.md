@@ -11,6 +11,10 @@ changes, not internal refactors. Categories: **Added**,
 
 ## [Unreleased]
 
+### Added
+
+- Request classes can match `--referrer self`: a `Referer` naming the requested page itself (same path and query string; the host is not compared), alongside `absent` and `present`. It tells a page reloaded or retried in place apart from a click on a link to it. A `Referer` that cannot be parsed does not match. No migration.
+
 ## [5.18.0], 2026-12-25
 
 ### Changed

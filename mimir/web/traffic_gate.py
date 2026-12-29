@@ -22,6 +22,7 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import unquote, urlsplit
 
 from mimir.config import Settings
 from mimir.traffic_rules import SLOTS, rule_state
@@ -88,7 +89,9 @@ class _Rule:
         # removed rule's tag cannot reappear on a new one.
         return float(self.id), float(self.created_at)
 
-    def matches(self, ua: str, h: Mapping[str, str], path: str) -> bool:
+    def matches(
+        self, ua: str, h: Mapping[str, str], path: str, query: str = ""
+    ) -> bool:
         """Every set field must hold. Equality, `in` and `startswith`
         only: linear in the header length whatever a client sends."""
         if self.ua_exact is not None and ua not in self.ua_exact:
@@ -109,13 +112,33 @@ class _Rule:
         ):
             if field is not None and (h.get(header) or "").lower() != field:
                 return False
-        if self.referrer is not None and (self.referrer == "present") != bool(
+        if self.referrer == "self":
+            if not _refers_to_itself(h.get("Referer"), path, query):
+                return False
+        elif self.referrer is not None and (self.referrer == "present") != bool(
             h.get("Referer")
         ):
             return False
         if self.path_prefix is not None and not path.startswith(self.path_prefix):
             return False
         return not (self.path_not is not None and path.startswith(self.path_not))
+
+
+def _refers_to_itself(referer: str | None, path: str, query: str) -> bool:
+    """Whether the Referer names the requested page: same path and query.
+    `path` is Werkzeug's decoded `request.path` and the Referer arrives
+    encoded, so it is unquoted the same way; `query` is the raw query
+    string on both sides. The host is not compared: the page is what a
+    self-referring retry repeats, and a foreign page at the same path and
+    query is not a case worth a host check. Unparseable means no match,
+    so the rule fails open."""
+    if not referer:
+        return False
+    try:
+        ref = urlsplit(referer)
+    except ValueError:
+        return False
+    return unquote(ref.path) == path and ref.query == query
 
 
 def _tag(slot: int) -> int:
@@ -245,7 +268,11 @@ class TrafficGate:
         self._buckets = buckets
 
     def check(
-        self, user_agent: str | None, headers: Mapping[str, str], path: str
+        self,
+        user_agent: str | None,
+        headers: Mapping[str, str],
+        path: str,
+        query: str = "",
     ) -> tuple[str, str] | None:
         """`(rule name, action)` for the first matching active rule, or
         None. A budget rule that admits the request charges its bucket."""
@@ -255,7 +282,7 @@ class TrafficGate:
             self._refresh()
         ua = user_agent or ""
         for rule in self._rules:
-            if not rule.matches(ua, headers, path):
+            if not rule.matches(ua, headers, path, query):
                 continue
             if rule.mode == "observe":
                 return rule.name, OBSERVED
