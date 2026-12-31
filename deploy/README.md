@@ -467,6 +467,9 @@ thread. A browser on the front page sends that `Referer` to its links, its
 Message-ID form and its icons, so those are spared; the form's redirect drops
 the `Referer` for the message it opens. Without `SITE_BASE_URL`, `self` and `origin`
 match nothing, and an enabled gate logs a warning saying so at startup.
+Before 5.20.0 an unknown `--referrer` value reads as `absent`, so add an
+`origin` rule only once every web container runs 5.20.0 or later, and
+disable it before rolling back past it.
 
 A rule stops applying at its `disable_at`, 7 days after `add` by default, and
 the scheduler deletes it 7 days after that; until then `update --lifetime`
