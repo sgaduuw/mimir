@@ -13,7 +13,7 @@ changes, not internal refactors. Categories: **Added**,
 
 ### Added
 
-- Request classes can match `--referrer origin`: a `Referer` that is exactly the front page (the host of `SITE_BASE_URL`, path `/` or empty, no query) on a request for a page the front page does not lead to. A browser on the front page sends that `Referer` to its links, its Message-ID form and the icons in its `<head>`, so those are never matched; a message or thread page claiming to come from the front page is. They are listed once, by endpoint, and a test fails if the front page's markup starts linking to, submitting to or loading anything outside that list (script-initiated requests are not covered; the front page makes none). Without `SITE_BASE_URL`, `origin` matches nothing, and the existing startup warning now names it. No migration.
+- Request classes can match `--referrer origin`: a `Referer` that is exactly the front page (the host of `SITE_BASE_URL`, path `/` or empty, no query) on a request for a page the front page does not lead to. A browser on the front page sends that `Referer` to its links, its Message-ID form and the icons in its `<head>`, so those are never matched; a message or thread page claiming to come from the front page is. They are listed once, by endpoint, and a test fails if the front page's markup starts linking to, submitting to or loading anything outside that list (it reads markup, including htmx `hx-get` attributes; a request a script starts by itself is not covered, and the front page's scripts start none). Without `SITE_BASE_URL`, `origin` matches nothing, and the existing startup warning now names it. No migration.
 
 ### Changed
 
