@@ -293,6 +293,7 @@ def test_homepage_link_endpoints_cover_every_front_page_request(
     sections fed through the view's own path helpers), maps to an endpoint
     `referrer=origin` spares."""
     from datetime import UTC, datetime, timedelta
+    from urllib.parse import urljoin, urlsplit
 
     from sqlalchemy import select
     from werkzeug.exceptions import NotFound
@@ -337,6 +338,8 @@ def test_homepage_link_endpoints_cover_every_front_page_request(
         ],
     )
     monkeypatch.setattr(dashboards, "front_releases", lambda: [("v6.18", "2026-11-30")])
+    # Set, so a link written absolute to our own site is resolved below.
+    monkeypatch.setattr(settings, "site_base_url", ORIGIN)
 
     page = parse(client.get("/").data.decode())
     # Fixture precondition: every section that links is on the page.
@@ -348,7 +351,6 @@ def test_homepage_link_endpoints_cover_every_front_page_request(
     assert page.find_all("a", cls="front-card")
     assert page.find_all("form")
 
-    base = settings.site_base_url.strip().rstrip("/")
     urls = []
     for node in page.iter():
         if node.tag == "link":
@@ -360,16 +362,17 @@ def test_homepage_link_endpoints_cover_every_front_page_request(
     adapter = client.application.url_map.bind("localhost")
     endpoints = {}
     for url in filter(None, urls):
-        if base and url.startswith(base + "/"):
-            url = url[len(base) :]  # our own site, written absolute
-        if not url.startswith("/") or url.startswith("//"):
+        # Resolved as the browser does, against the page: relative links
+        # and absolute links to our own host both count.
+        target = urlsplit(urljoin(ORIGIN + "/", url))
+        if target.netloc not in (HOST, "localhost"):
             continue  # another site: its Referer is not ours to judge
-        path = url.split("#")[0].split("?")[0]
         try:
-            endpoint, _ = adapter.match(path, method="GET")
-        except RequestRedirect as redirect:
-            endpoint, _ = adapter.match(redirect.new_url.split("localhost", 1)[1])
-        except NotFound:
+            endpoint, _ = adapter.match(target.path, method="GET")
+        except RequestRedirect, NotFound:
+            # The gate runs before routing redirects, so it sees no
+            # endpoint for a URL Werkzeug would redirect: the front page
+            # must emit canonical URLs, and anything else fails here.
             endpoint = None
         endpoints.setdefault(endpoint, url)
     # Count, not just subset: the sections above produced several kinds.
