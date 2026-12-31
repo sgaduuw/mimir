@@ -3317,6 +3317,16 @@ Decisions worth knowing before changing it:
   never reused (AUTOINCREMENT); the first worker to see a new owner fills
   the bucket, and a worker still holding the old rule charges nothing.
   Without the tag a new rule would inherit the last owner's debt.
+- **`referrer=origin` spares the front page's links by endpoint.** A
+  real click on `/` sends the bare origin as `Referer`, but only to the
+  pages `/` links, so "bare-origin Referer on any other page" is a
+  signature a browser cannot produce, whatever User-Agent it claims.
+  Which pages `/` links is the front page's decision, so the gate does
+  not re-derive it: `HOMEPAGE_LINK_ENDPOINTS` lists the endpoints, and a
+  test renders `/` with every linking section populated and maps each
+  link back to that set (the emitter/acceptor rule). Endpoints, not
+  paths: a linked endpoint is spared for all its paths (every subsystem
+  dashboard, not just this week's rows), which errs toward readers.
 - **The crawler gate owns what it can classify.** `CrawlerBudget.owns`
   decides: a declared crawler (even with the crawler budget off) or the
   header bucket's case goes there only, so no request is charged twice.

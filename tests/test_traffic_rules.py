@@ -160,6 +160,13 @@ def test_cli_accepts_referrer_self():
         assert tr.get_rule(s, "retry").referrer == "self"
 
 
+def test_cli_accepts_referrer_origin():
+    r = _cli("add", "front", "--referrer", "origin")
+    assert r.exit_code == 0, r.output
+    with SessionLocal() as s:
+        assert tr.get_rule(s, "front").referrer == "origin"
+
+
 def test_cli_add_update_disable_list_remove():
     r = _cli("add", "probe", "--sec-fetch-site", "none", "--referrer", "absent")
     assert r.exit_code == 0, r.output

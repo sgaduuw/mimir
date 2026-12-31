@@ -288,7 +288,7 @@ def _crawler_budget_gate():
     # latin-1 maps the raw bytes one to one, as the access line does, so a
     # Referer's query compares byte for byte.
     query = request.query_string.decode("latin-1")
-    verdict = _traffic_gate.check(ua, h, request.path, query)
+    verdict = _traffic_gate.check(ua, h, request.path, query, request.endpoint)
     if verdict is None:
         return None
     g._traffic_rule, action = verdict

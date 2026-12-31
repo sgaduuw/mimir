@@ -18,9 +18,11 @@ from mimir.web.crawler_budget import CrawlerBudget
 from mimir.web.traffic_gate import (
     ADMITTED,
     DENIED,
+    HOMEPAGE_LINK_ENDPOINTS,
     OBSERVED,
     REFUSED,
     TrafficGate,
+    _refers_to_home,
     _refers_to_itself,
     _Rule,
 )
@@ -160,7 +162,10 @@ def test_enabled_gate_warns_when_self_cannot_match(monkeypatch, caplog):
     monkeypatch.setattr(crawler_budget, "shared_dir", lambda: "/nonexistent-dir")
     with caplog.at_level(logging.WARNING, logger="mimir.web.traffic_gate"):
         TrafficGate.from_settings(Settings(traffic_rules_enabled=True))
-    assert any("referrer=self match nothing" in r.message for r in caplog.records)
+    assert any(
+        "referrer=self or referrer=origin match nothing" in r.message
+        for r in caplog.records
+    )
     caplog.clear()
     with caplog.at_level(logging.WARNING, logger="mimir.web.traffic_gate"):
         TrafficGate.from_settings(
@@ -185,6 +190,147 @@ def test_hook_matches_a_self_referrer_with_its_query(client, monkeypatch, access
     assert client.get(page, headers=other).status_code != 403
     seen = [(line["rule"], line["rule_action"]) for line in access_lines]
     assert seen == [("retry", DENIED), (None, None)]
+
+
+@pytest.mark.parametrize(
+    "referer,hit",
+    [
+        (ORIGIN + "/", True),
+        (ORIGIN, True),
+        ("https://ARCHIVE.example/", True),
+        # Any path or query on the Referer is a page other than the front.
+        (ORIGIN + "/lkml/", False),
+        (ORIGIN + "/?page=2", False),
+        # Browsers cut a cross-origin Referer to the bare origin.
+        ("https://other.example/", False),
+        ("https://[::1/", False),
+        ("", False),
+        (None, False),
+    ],
+)
+def test_refers_to_home(referer, hit):
+    assert _refers_to_home(referer, HOST) is hit
+
+
+def test_refers_to_home_needs_a_site_host():
+    assert _refers_to_home(ORIGIN + "/", HOST) is True  # precondition
+    assert _refers_to_home(ORIGIN + "/", "") is False
+    assert _refers_to_home("/", "") is False
+
+
+@pytest.mark.parametrize("origin_ref", [True, False])
+def test_match_referrer_origin(origin_ref):
+    rule = _Rule.from_row(_row(referrer="origin"))
+    # Each flag answers only its own value: self_ref never stands in.
+    assert rule.matches(UA, NAV, "/", not origin_ref, origin_ref) is origin_ref
+
+
+def test_hook_matches_origin_only_off_the_front_pages_links(
+    client, monkeypatch, access_lines, inbox_name
+):
+    tr.add_rule("home", {"mode": "deny", "referrer": "origin"})
+    _install(monkeypatch)
+    home = {"User-Agent": UA, "Referer": ORIGIN + "/"}
+    # A thread address that does not exist: routed, but not an endpoint
+    # the front page links, so it stands in for a message page.
+    deep = f"/{inbox_name}/2026/01/999999999/t"
+    linked = f"/{inbox_name}/"
+    assert "web.inbox_dashboard" in HOMEPAGE_LINK_ENDPOINTS  # precondition
+    assert client.get(deep, headers=home).status_code == 403
+    assert client.get(linked, headers=home).status_code != 403
+    other = {"User-Agent": UA, "Referer": ORIGIN + "/inboxes/"}
+    assert client.get(deep, headers=other).status_code != 403
+    seen = [(line["rule"], line["rule_action"]) for line in access_lines]
+    assert seen == [("home", DENIED), (None, None), (None, None)]
+
+
+def _front_page_endpoints(client, monkeypatch, tmp_path):
+    """Endpoints of every in-site link the front page renders, with every
+    linking section populated: real seeded subsystem activity, and the
+    cache-only sections fed through the view's own path helpers."""
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import select
+    from werkzeug.exceptions import NotFound
+    from werkzeug.routing import RequestRedirect
+
+    from mimir.dashboard import daily_volume
+    from mimir.extensions import SessionLocal
+    from mimir.models import Article, Inbox
+    from mimir.subsystems_dashboard import most_active_subsystems_global
+    from mimir.web.routes import dashboards
+    from tests._dom import parse
+    from tests.test_routes._helpers import _ingest_one_article, _seed_subsystem
+
+    _seed_subsystem(
+        "BCACHEFS",
+        "Supported",
+        files=["fs/bcachefs/"],
+        maintainers=[("M", "Kent Overstreet", "kent@kernel.org")],
+    )
+    body = b"diff --git a/fs/bcachefs/a.c b/fs/bcachefs/a.c\n@@ -1 +1 @@\n-x\n+y\n"
+    art_id, _ = _ingest_one_article(
+        tmp_path, "alpha", "home-guard@example.com", body=body
+    )
+    with SessionLocal() as s:
+        s.get(Article, art_id).date = datetime.now(UTC) - timedelta(hours=2)
+        s.commit()
+        most_active_subsystems_global(s, days=7, limit=12, force=True)
+        for inbox in s.execute(select(Inbox)).scalars():
+            daily_volume(s, inbox, 30, force=True)  # the busiest-inbox cards
+    monkeypatch.setattr(
+        dashboards,
+        "most_active_maintainers",
+        lambda *a, **k: [
+            {
+                "address": "kent@kernel.org",
+                "name": "Kent Overstreet",
+                "message_count": 3,
+                "review_count": 1,
+            }
+        ],
+    )
+    monkeypatch.setattr(dashboards, "front_releases", lambda: [("v6.18", "2026-11-30")])
+
+    page = parse(client.get("/").data.decode())
+    # Fixture precondition: every section that links is on the page.
+    # (The maintainer list also carries the `front-subsystems` class.)
+    lists = page.find_all("ul", cls="front-subsystems")
+    assert len(lists) == 2 and all(ul.find_all("a") for ul in lists)
+    assert page.find("ul", cls="front-maintainers").find_all("a")
+    assert page.find("ul", cls="front-releases").find_all("a")
+    assert page.find_all("a", cls="front-card")
+
+    adapter = client.application.url_map.bind("localhost")
+    endpoints = {}
+    for a in page.find_all("a"):
+        href = a.attrs.get("href") or ""
+        if not href.startswith("/") or href.startswith("//"):
+            continue
+        path = href.split("#")[0].split("?")[0]
+        try:
+            endpoint, _ = adapter.match(path, method="GET")
+        except RequestRedirect as redirect:
+            endpoint, _ = adapter.match(redirect.new_url.split("localhost", 1)[1])
+        except NotFound:
+            endpoint = None
+        endpoints.setdefault(endpoint, href)
+    return endpoints
+
+
+def test_homepage_link_endpoints_cover_every_front_page_link(
+    client, monkeypatch, tmp_path
+):
+    endpoints = _front_page_endpoints(client, monkeypatch, tmp_path)
+    # Count, not just subset: the sections above produced several kinds.
+    assert len(endpoints) >= 6, endpoints
+    missing = {e: h for e, h in endpoints.items() if e not in HOMEPAGE_LINK_ENDPOINTS}
+    assert not missing, sorted(missing.items())
+
+
+def test_homepage_link_endpoints_all_exist(client):
+    names = {r.endpoint for r in client.application.url_map.iter_rules()}
+    assert HOMEPAGE_LINK_ENDPOINTS <= names, HOMEPAGE_LINK_ENDPOINTS - names
 
 
 def test_match_is_linear_on_hostile_user_agents():

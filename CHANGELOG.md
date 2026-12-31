@@ -11,6 +11,10 @@ changes, not internal refactors. Categories: **Added**,
 
 ## [Unreleased]
 
+### Added
+
+- Request classes can match `--referrer origin`: a `Referer` that is exactly the front page (the host of `SITE_BASE_URL`, path `/` or empty, no query) on a request for a page the front page does not link to. A reader clicking on the front page sends that `Referer` only to the pages it links, so those are never matched; a message or thread page claiming to come from the front page is. The pages the front page links are listed once, by endpoint, and a test fails if the front page gains a link outside that list. Without `SITE_BASE_URL`, `origin` matches nothing, and the existing startup warning now names it. No migration.
+
 ## [5.19.0], 2026-12-29
 
 ### Added
