@@ -3317,6 +3317,23 @@ Decisions worth knowing before changing it:
   never reused (AUTOINCREMENT); the first worker to see a new owner fills
   the bucket, and a worker still holding the old rule charges nothing.
   Without the tag a new rule would inherit the last owner's debt.
+- **`referrer=origin` spares what the front page requests, by endpoint.**
+  A browser on `/` sends the bare origin as `Referer` with every request
+  the page makes it send: links, the Message-ID form, the `<head>` icons.
+  A first cut covered only `<a href>` and would have refused the icons on
+  every front-page view. A redirect keeps the original `Referer` too, so
+  the form's `/m/?id=` redirect sends `Referrer-Policy: no-referrer`,
+  or a reader's lookup would arrive at a message page looking forged.
+  With those spared, a bare-origin `Referer` on a message or thread page
+  does not come from a reader on `/`, whatever User-Agent it claims.
+  Which URLs `/` requests is the front page's decision, so the gate does
+  not re-derive it: `HOMEPAGE_LINK_ENDPOINTS` lists the endpoints, and a
+  test renders `/` with every section populated and maps every requested
+  URL (`a`, `form`, fetched `link` rels, `img`, `script`, `hx-get`) back
+  to that set or EXEMPT_ENDPOINTS (the emitter/acceptor rule). Endpoints,
+  not paths: a listed endpoint is spared for all its paths (every
+  subsystem dashboard, not just this week's rows), which errs toward
+  readers.
 - **The crawler gate owns what it can classify.** `CrawlerBudget.owns`
   decides: a declared crawler (even with the crawler budget off) or the
   header bucket's case goes there only, so no request is charged twice.

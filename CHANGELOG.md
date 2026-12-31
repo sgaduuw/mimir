@@ -11,6 +11,16 @@ changes, not internal refactors. Categories: **Added**,
 
 ## [Unreleased]
 
+## [5.20.0], 2026-12-31
+
+### Added
+
+- Request classes can match `--referrer origin`: a `Referer` that is exactly the front page (the host of `SITE_BASE_URL`, path `/` or empty, no query) on a request for a page the front page does not lead to. A browser on the front page sends that `Referer` to its links, its Message-ID form and the icons in its `<head>`, so those are never matched; a message or thread page claiming to come from the front page is. They are listed once, by endpoint, and a test fails if the front page's markup starts linking to, submitting to or loading anything outside that list (it reads markup, including htmx `hx-get` attributes; a request a script starts by itself is not covered, and the front page's scripts start none). Without `SITE_BASE_URL`, `origin` matches nothing, and the existing startup warning now names it. No migration. **Deploy order:** add an `origin` rule only once every web container runs 5.20.0, and disable it before rolling back. 5.19.0 reads an unknown `referrer` value as `absent`, so an `origin` rule there matches every request without a `Referer`. Wait an hour after the deploy too (or purge `/m/` at the CDN): lookup redirects cached before it lack the new header below.
+
+### Changed
+
+- The Message-ID form's redirect (`/m/?id=`) now sends `Referrer-Policy: no-referrer`, so a browser that applies a redirect's policy (Chrome and Firefox do) requests the message it opens without a `Referer`. Before, a lookup made from the front page reached the message page with the front page as its `Referer`, which is the shape `--referrer origin` matches. Other pages keep `strict-origin-when-cross-origin`.
+
 ## [5.19.0], 2026-12-29
 
 ### Added
@@ -7084,7 +7094,7 @@ indexer line (post-rewrite from the early NNTP/mongo prototype).
 - `git clone` argv hardened against manifest-driven injection.
 - Pinned CDN assets with SRI hashes.
 
-[Unreleased]: https://github.com/sgaduuw/mimir/compare/v5.19.0...HEAD
+[Unreleased]: https://github.com/sgaduuw/mimir/compare/v5.20.0...HEAD
 [3.11.1]: https://github.com/sgaduuw/mimir/releases/tag/v3.11.1
 [3.11.0]: https://github.com/sgaduuw/mimir/releases/tag/v3.11.0
 [3.10.1]: https://github.com/sgaduuw/mimir/releases/tag/v3.10.1

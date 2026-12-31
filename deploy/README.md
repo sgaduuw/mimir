@@ -457,11 +457,19 @@ the same per-worker fallback. Declared crawlers (whether or not the crawler
 budget is on), requests the crawler budget's header bucket takes,
 `/robots.txt`, sitemaps, health checks and static files never reach a rule.
 
-`--referrer` takes `absent`, `present` or `self`. `self` matches a `Referer`
-naming the requested page itself: the host of `SITE_BASE_URL` with the same
-path and query string, which is what a reload or an in-place retry sends and a
-link click does not. Without `SITE_BASE_URL`, `self` matches nothing, and an
-enabled gate logs a warning saying so at startup.
+`--referrer` takes `absent`, `present`, `self` or `origin`. `self` matches a
+`Referer` naming the requested page itself: the host of `SITE_BASE_URL` with
+the same path and query string, which is what a reload or an in-place retry
+sends and a link click does not. `origin` matches a `Referer` that is exactly
+the front page (the host of `SITE_BASE_URL`, path `/` or empty, no query) on a
+request for a page the front page does not lead to, such as a message or a
+thread. A browser on the front page sends that `Referer` to its links, its
+Message-ID form and its icons, so those are spared; the form's redirect drops
+the `Referer` for the message it opens. Without `SITE_BASE_URL`, `self` and `origin`
+match nothing, and an enabled gate logs a warning saying so at startup.
+Before 5.20.0 an unknown `--referrer` value reads as `absent`, so add an
+`origin` rule only once every web container runs 5.20.0 or later, and
+disable it before rolling back past it.
 
 A rule stops applying at its `disable_at`, 7 days after `add` by default, and
 the scheduler deletes it 7 days after that; until then `update --lifetime`
