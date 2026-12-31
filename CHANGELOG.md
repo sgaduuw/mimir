@@ -13,7 +13,11 @@ changes, not internal refactors. Categories: **Added**,
 
 ### Added
 
-- Request classes can match `--referrer origin`: a `Referer` that is exactly the front page (the host of `SITE_BASE_URL`, path `/` or empty, no query) on a request for a page the front page does not link to. A reader clicking on the front page sends that `Referer` only to the pages it links, so those are never matched; a message or thread page claiming to come from the front page is. The pages the front page links are listed once, by endpoint, and a test fails if the front page gains a link outside that list. Without `SITE_BASE_URL`, `origin` matches nothing, and the existing startup warning now names it. No migration.
+- Request classes can match `--referrer origin`: a `Referer` that is exactly the front page (the host of `SITE_BASE_URL`, path `/` or empty, no query) on a request for a page the front page does not lead to. A browser on the front page sends that `Referer` to its links, its Message-ID form and the icons in its `<head>`, so those are never matched; a message or thread page claiming to come from the front page is. They are listed once, by endpoint, and a test fails if the front page starts requesting anything outside that list. Without `SITE_BASE_URL`, `origin` matches nothing, and the existing startup warning now names it. No migration.
+
+### Changed
+
+- The Message-ID form's redirect (`/m/?id=`) now sends `Referrer-Policy: no-referrer`, so the message it opens is requested without a `Referer`. Before, a lookup made from the front page reached the message page with the front page as its `Referer`, which is the shape `--referrer origin` matches. Other pages keep `strict-origin-when-cross-origin`.
 
 ## [5.19.0], 2026-12-29
 

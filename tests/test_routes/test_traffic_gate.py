@@ -193,29 +193,26 @@ def test_hook_matches_a_self_referrer_with_its_query(client, monkeypatch, access
 
 
 @pytest.mark.parametrize(
-    "referer,hit",
+    "referer,host,hit",
     [
-        (ORIGIN + "/", True),
-        (ORIGIN, True),
-        ("https://ARCHIVE.example/", True),
+        (ORIGIN + "/", HOST, True),
+        (ORIGIN, HOST, True),
+        ("https://ARCHIVE.example/", HOST, True),
         # Any path or query on the Referer is a page other than the front.
-        (ORIGIN + "/lkml/", False),
-        (ORIGIN + "/?page=2", False),
+        (ORIGIN + "/lkml/", HOST, False),
+        (ORIGIN + "/?page=2", HOST, False),
         # Browsers cut a cross-origin Referer to the bare origin.
-        ("https://other.example/", False),
-        ("https://[::1/", False),
-        ("", False),
-        (None, False),
+        ("https://other.example/", HOST, False),
+        ("https://[::1/", HOST, False),
+        ("", HOST, False),
+        (None, HOST, False),
+        # Without SITE_BASE_URL there is no host to compare: fail open.
+        (ORIGIN + "/", "", False),
+        ("/", "", False),
     ],
 )
-def test_refers_to_home(referer, hit):
-    assert _refers_to_home(referer, HOST) is hit
-
-
-def test_refers_to_home_needs_a_site_host():
-    assert _refers_to_home(ORIGIN + "/", HOST) is True  # precondition
-    assert _refers_to_home(ORIGIN + "/", "") is False
-    assert _refers_to_home("/", "") is False
+def test_refers_to_home(referer, host, hit):
+    assert _refers_to_home(referer, host) is hit
 
 
 @pytest.mark.parametrize("origin_ref", [True, False])
@@ -244,20 +241,69 @@ def test_hook_matches_origin_only_off_the_front_pages_links(
     assert seen == [("home", DENIED), (None, None), (None, None)]
 
 
-def _front_page_endpoints(client, monkeypatch, tmp_path):
-    """Endpoints of every in-site link the front page renders, with every
-    linking section populated: real seeded subsystem activity, and the
-    cache-only sections fed through the view's own path helpers."""
+# Written by the whole-diff reviewer, red against the first cut: the front
+# page's form and the icons in its <head> carry the bare-origin Referer too.
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/m/?id=nobody-home@example.com",  # the front page's GET <form>
+        "/favicon.svg",  # <link rel="icon">
+        "/apple-touch-icon.png",  # <link rel="apple-touch-icon">
+    ],
+)
+def test_origin_spares_front_page_subresources_and_form(
+    client, monkeypatch, access_lines, path
+):
+    tr.add_rule("home", {"mode": "deny", "referrer": "origin"})
+    _install(monkeypatch)
+    home = {"User-Agent": UA, "Referer": ORIGIN + "/"}
+    assert (
+        client.get("/no-such-page/x", headers=home).status_code == 403
+    )  # precondition
+    assert client.get(path, headers=home).status_code != 403, path
+
+
+def test_message_id_lookup_redirect_drops_the_referer(client, tmp_path):
+    # A browser keeps the form page's Referer across the redirect unless the
+    # redirect's own Referrer-Policy says otherwise; from `/` that Referer
+    # would make the message page look like a forged front-page click.
+    from tests.test_routes._helpers import _ingest_one_article
+
+    _ingest_one_article(tmp_path, "alpha", "lookup-ref@example.com")
+    r = client.get("/m/?id=lookup-ref@example.com", headers={"Referer": ORIGIN + "/"})
+    assert r.status_code == 301  # precondition: the redirect leg
+    assert r.headers["Referrer-Policy"] == "no-referrer"
+    # Other pages keep the site-wide policy.
+    assert (
+        client.get("/").headers["Referrer-Policy"] == "strict-origin-when-cross-origin"
+    )
+
+
+# Elements whose URL a browser on the page requests or navigates to.
+_REQUEST_ATTRS = {"a": "href", "form": "action", "img": "src", "script": "src"}
+# <link> rels a browser fetches by itself (`alternate`, `canonical` are not).
+_FETCHED_RELS = {"icon", "apple-touch-icon", "stylesheet", "preload", "manifest"}
+
+
+def test_homepage_link_endpoints_cover_every_front_page_request(
+    client, monkeypatch, tmp_path
+):
+    """Every URL the front page makes a browser request, with every linking
+    section populated (real seeded subsystem activity; the cache-only
+    sections fed through the view's own path helpers), maps to an endpoint
+    `referrer=origin` spares."""
     from datetime import UTC, datetime, timedelta
 
     from sqlalchemy import select
     from werkzeug.exceptions import NotFound
     from werkzeug.routing import RequestRedirect
 
+    from mimir.config import settings
     from mimir.dashboard import daily_volume
     from mimir.extensions import SessionLocal
     from mimir.models import Article, Inbox
     from mimir.subsystems_dashboard import most_active_subsystems_global
+    from mimir.web.crawler_budget import EXEMPT_ENDPOINTS
     from mimir.web.routes import dashboards
     from tests._dom import parse
     from tests.test_routes._helpers import _ingest_one_article, _seed_subsystem
@@ -300,31 +346,36 @@ def _front_page_endpoints(client, monkeypatch, tmp_path):
     assert page.find("ul", cls="front-maintainers").find_all("a")
     assert page.find("ul", cls="front-releases").find_all("a")
     assert page.find_all("a", cls="front-card")
+    assert page.find_all("form")
 
+    base = settings.site_base_url.strip().rstrip("/")
+    urls = []
+    for node in page.iter():
+        if node.tag == "link":
+            if _FETCHED_RELS & set((node.attrs.get("rel") or "").split()):
+                urls.append(node.attrs.get("href"))
+        elif node.tag in _REQUEST_ATTRS:
+            urls.append(node.attrs.get(_REQUEST_ATTRS[node.tag]))
+        urls.extend(v for k, v in node.attrs.items() if k.startswith("hx-get"))
     adapter = client.application.url_map.bind("localhost")
     endpoints = {}
-    for a in page.find_all("a"):
-        href = a.attrs.get("href") or ""
-        if not href.startswith("/") or href.startswith("//"):
-            continue
-        path = href.split("#")[0].split("?")[0]
+    for url in filter(None, urls):
+        if base and url.startswith(base + "/"):
+            url = url[len(base) :]  # our own site, written absolute
+        if not url.startswith("/") or url.startswith("//"):
+            continue  # another site: its Referer is not ours to judge
+        path = url.split("#")[0].split("?")[0]
         try:
             endpoint, _ = adapter.match(path, method="GET")
         except RequestRedirect as redirect:
             endpoint, _ = adapter.match(redirect.new_url.split("localhost", 1)[1])
         except NotFound:
             endpoint = None
-        endpoints.setdefault(endpoint, href)
-    return endpoints
-
-
-def test_homepage_link_endpoints_cover_every_front_page_link(
-    client, monkeypatch, tmp_path
-):
-    endpoints = _front_page_endpoints(client, monkeypatch, tmp_path)
+        endpoints.setdefault(endpoint, url)
     # Count, not just subset: the sections above produced several kinds.
-    assert len(endpoints) >= 6, endpoints
-    missing = {e: h for e, h in endpoints.items() if e not in HOMEPAGE_LINK_ENDPOINTS}
+    assert len(endpoints) >= 10, endpoints
+    spared = HOMEPAGE_LINK_ENDPOINTS | EXEMPT_ENDPOINTS
+    missing = {e: u for e, u in endpoints.items() if e not in spared}
     assert not missing, sorted(missing.items())
 
 

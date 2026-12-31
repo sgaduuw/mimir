@@ -22,7 +22,7 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import unquote, urlsplit
+from urllib.parse import SplitResult, unquote, urlsplit
 
 from mimir.config import Settings
 from mimir.traffic_rules import SLOTS, rule_state
@@ -39,14 +39,20 @@ logger = logging.getLogger(__name__)
 # What the gate did, as logged in the access line's `rule_action`.
 OBSERVED, ADMITTED, REFUSED, DENIED = "observed", "admitted", "refused", "denied"
 
-# Endpoints the front page links to, by name (as EXEMPT_ENDPOINTS), plus
-# the front page itself. A click on the front page sends the bare origin
+# Endpoints a browser on the front page may request, by name (as
+# EXEMPT_ENDPOINTS): its links, its form, the icons in its <head>, and
+# the front page itself. Each of those requests carries the bare origin
 # as Referer, so `referrer=origin` must spare these and catch the rest. A
-# test renders `/` and maps every link back to this set, so a new link on
-# the front page fails the suite instead of budgeting real readers.
+# test renders `/` and maps every URL it makes the browser request back
+# to this set (or to EXEMPT_ENDPOINTS), so a new one fails the suite
+# instead of budgeting real readers.
 HOMEPAGE_LINK_ENDPOINTS = frozenset(
     {
         "web.index",
+        "web.apple_touch_icon",
+        "web.favicon_ico",
+        "web.favicon_svg",
+        "web.message_id_lookup_form",
         "web.inbox_dashboard",
         "web.inboxes_page",
         "web.maintainer_directory",
@@ -153,6 +159,20 @@ class _Rule:
         return not (self.path_not is not None and path.startswith(self.path_not))
 
 
+def _site_referer(referer: str | None, site_host: str) -> SplitResult | None:
+    """The Referer split, when it names this site (the host of
+    SITE_BASE_URL, not the Host header, which the proxies in front
+    decide); None for no Referer, no SITE_BASE_URL, an unparseable one or
+    another host, so every rule built on it fails open."""
+    if not referer or not site_host:
+        return None
+    try:
+        ref = urlsplit(referer)
+    except ValueError:
+        return None
+    return ref if ref.netloc.lower() == site_host else None
+
+
 def _refers_to_itself(
     referer: str | None, site_host: str, path: str, query: str
 ) -> bool:
@@ -163,35 +183,17 @@ def _refers_to_itself(
 
     The host is compared because browsers cut a cross-origin Referer to
     the bare origin by default, which reads as path "/" and so would class
-    every outside link to the home page as a reload. It is the host of
-    SITE_BASE_URL, the address the site gives itself, not the Host header,
-    which the proxies in front decide. Without SITE_BASE_URL, or with an
-    unparseable Referer, nothing matches: the rule fails open."""
-    if not referer or not site_host:
-        return False
-    try:
-        ref = urlsplit(referer)
-    except ValueError:
-        return False
-    return (
-        ref.netloc.lower() == site_host
-        and unquote(ref.path) == path
-        and ref.query == query
-    )
+    every outside link to the home page as a reload (`_site_referer`)."""
+    ref = _site_referer(referer, site_host)
+    return ref is not None and unquote(ref.path) == path and ref.query == query
 
 
 def _refers_to_home(referer: str | None, site_host: str) -> bool:
-    """Whether the Referer is exactly this site's front page: its host,
-    path empty or "/", no query. Same host rule and fail-open posture as
-    `_refers_to_itself`; whether the requested page is one the front page
-    links is the caller's half (HOMEPAGE_LINK_ENDPOINTS)."""
-    if not referer or not site_host:
-        return False
-    try:
-        ref = urlsplit(referer)
-    except ValueError:
-        return False
-    return ref.netloc.lower() == site_host and ref.path in ("", "/") and not ref.query
+    """Whether the Referer is exactly this site's front page: path empty or
+    "/", no query. Whether the requested page is one the front page leads
+    to is the caller's half (HOMEPAGE_LINK_ENDPOINTS)."""
+    ref = _site_referer(referer, site_host)
+    return ref is not None and ref.path in ("", "/") and not ref.query
 
 
 def _tag(slot: int) -> int:

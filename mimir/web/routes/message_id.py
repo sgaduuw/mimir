@@ -75,8 +75,16 @@ def normalise_message_id(raw: str | None) -> str | None:
 @bp_web.route("/m/")
 def message_id_lookup_form():
     """The GET form's target: `?id=` carries what was typed. A miss is a
-    plain 404 (the error page offers the form again)."""
-    return _lookup_global(request.args.get("id"))
+    plain 404 (the error page offers the form again).
+
+    The redirect drops the Referer for the message it leads to: a browser
+    keeps the form page's Referer across a redirect unless the redirect's
+    own Referrer-Policy says otherwise, and from the front page that
+    Referer is the bare origin, which `referrer=origin` rules treat as a
+    forged front-page click on a message page."""
+    response = _lookup_global(request.args.get("id"))
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
 
 
 @bp_web.route("/m/<path:message_id>")

@@ -462,9 +462,10 @@ budget is on), requests the crawler budget's header bucket takes,
 the same path and query string, which is what a reload or an in-place retry
 sends and a link click does not. `origin` matches a `Referer` that is exactly
 the front page (the host of `SITE_BASE_URL`, path `/` or empty, no query) on a
-request for a page the front page does not link to, such as a message or a
-thread. A click on the front page sends that `Referer`, but only to the pages
-it links, so those are spared. Without `SITE_BASE_URL`, `self` and `origin`
+request for a page the front page does not lead to, such as a message or a
+thread. A browser on the front page sends that `Referer` to its links, its
+Message-ID form and its icons, so those are spared; the form's redirect drops
+the `Referer` for the message it opens. Without `SITE_BASE_URL`, `self` and `origin`
 match nothing, and an enabled gate logs a warning saying so at startup.
 
 A rule stops applying at its `disable_at`, 7 days after `add` by default, and
