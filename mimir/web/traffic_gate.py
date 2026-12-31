@@ -22,7 +22,7 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import unquote, urlsplit
+from urllib.parse import SplitResult, unquote, urlsplit
 
 from mimir.config import Settings
 from mimir.traffic_rules import SLOTS, rule_state
@@ -38,6 +38,33 @@ logger = logging.getLogger(__name__)
 
 # What the gate did, as logged in the access line's `rule_action`.
 OBSERVED, ADMITTED, REFUSED, DENIED = "observed", "admitted", "refused", "denied"
+
+# Endpoints a browser on the front page may request, by name (as
+# EXEMPT_ENDPOINTS): its links, its form, the icons in its <head>, and
+# the front page itself. Each of those requests carries the bare origin
+# as Referer, so `referrer=origin` must spare these and catch the rest. A
+# test renders `/` and maps every URL it makes the browser request back
+# to this set (or to EXEMPT_ENDPOINTS), so a new one fails the suite
+# instead of budgeting real readers.
+HOMEPAGE_LINK_ENDPOINTS = frozenset(
+    {
+        "web.index",
+        "web.apple_touch_icon",
+        "web.favicon_ico",
+        "web.favicon_svg",
+        "web.message_id_lookup_form",
+        "web.inbox_dashboard",
+        "web.inboxes_page",
+        "web.maintainer_directory",
+        "web.maintainer_view",
+        "web.merge_window_page",
+        "web.privacy",
+        "web.release_history_detail",
+        "web.release_history_index",
+        "web.subsystem_dashboard",
+        "web.subsystem_directory",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -90,7 +117,12 @@ class _Rule:
         return float(self.id), float(self.created_at)
 
     def matches(
-        self, ua: str, h: Mapping[str, str], path: str, self_ref: bool = False
+        self,
+        ua: str,
+        h: Mapping[str, str],
+        path: str,
+        self_ref: bool = False,
+        origin_ref: bool = False,
     ) -> bool:
         """Every set field must hold. Equality, `in` and `startswith`
         only: linear in the header length whatever a client sends."""
@@ -115,6 +147,9 @@ class _Rule:
         if self.referrer == "self":
             if not self_ref:
                 return False
+        elif self.referrer == "origin":
+            if not origin_ref:
+                return False
         elif self.referrer is not None and (self.referrer == "present") != bool(
             h.get("Referer")
         ):
@@ -122,6 +157,20 @@ class _Rule:
         if self.path_prefix is not None and not path.startswith(self.path_prefix):
             return False
         return not (self.path_not is not None and path.startswith(self.path_not))
+
+
+def _site_referer(referer: str | None, site_host: str) -> SplitResult | None:
+    """The Referer split, when it names this site (the host of
+    SITE_BASE_URL, not the Host header, which the proxies in front
+    decide); None for no Referer, no SITE_BASE_URL, an unparseable one or
+    another host, so every rule built on it fails open."""
+    if not referer or not site_host:
+        return None
+    try:
+        ref = urlsplit(referer)
+    except ValueError:
+        return None
+    return ref if ref.netloc.lower() == site_host else None
 
 
 def _refers_to_itself(
@@ -134,21 +183,17 @@ def _refers_to_itself(
 
     The host is compared because browsers cut a cross-origin Referer to
     the bare origin by default, which reads as path "/" and so would class
-    every outside link to the home page as a reload. It is the host of
-    SITE_BASE_URL, the address the site gives itself, not the Host header,
-    which the proxies in front decide. Without SITE_BASE_URL, or with an
-    unparseable Referer, nothing matches: the rule fails open."""
-    if not referer or not site_host:
-        return False
-    try:
-        ref = urlsplit(referer)
-    except ValueError:
-        return False
-    return (
-        ref.netloc.lower() == site_host
-        and unquote(ref.path) == path
-        and ref.query == query
-    )
+    every outside link to the home page as a reload (`_site_referer`)."""
+    ref = _site_referer(referer, site_host)
+    return ref is not None and unquote(ref.path) == path and ref.query == query
+
+
+def _refers_to_home(referer: str | None, site_host: str) -> bool:
+    """Whether the Referer is exactly this site's front page: path empty or
+    "/", no query. Whether the requested page is one the front page leads
+    to is the caller's half (HOMEPAGE_LINK_ENDPOINTS)."""
+    ref = _site_referer(referer, site_host)
+    return ref is not None and ref.path in ("", "/") and not ref.query
 
 
 def _tag(slot: int) -> int:
@@ -214,7 +259,7 @@ class TrafficGate:
         if not site_host:
             logger.warning(
                 "traffic rules: SITE_BASE_URL has no host; "
-                "rules with referrer=self match nothing"
+                "rules with referrer=self or referrer=origin match nothing"
             )
         path = None
         try:
@@ -295,19 +340,24 @@ class TrafficGate:
         headers: Mapping[str, str],
         path: str,
         query: str = "",
+        endpoint: str | None = None,
     ) -> tuple[str, str] | None:
         """`(rule name, action)` for the first matching active rule, or
-        None. A budget rule that admits the request charges its bucket."""
+        None. A budget rule that admits the request charges its bucket.
+        `endpoint` is Flask's; None (no route, a 404) is not linked from
+        the front page."""
         if not self.enabled:
             return None
         if self._clock() >= self._next_refresh:
             self._refresh()
         ua = user_agent or ""
-        self_ref = _refers_to_itself(
-            headers.get("Referer"), self._site_host, path, query
+        referer = headers.get("Referer")
+        self_ref = _refers_to_itself(referer, self._site_host, path, query)
+        origin_ref = endpoint not in HOMEPAGE_LINK_ENDPOINTS and _refers_to_home(
+            referer, self._site_host
         )
         for rule in self._rules:
-            if not rule.matches(ua, headers, path, self_ref):
+            if not rule.matches(ua, headers, path, self_ref, origin_ref):
                 continue
             if rule.mode == "observe":
                 return rule.name, OBSERVED
