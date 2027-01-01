@@ -311,9 +311,10 @@ def _crawler_budget_gate():
 def _refund_permanent_redirect(response):
     """The gate charges before the view runs, so it cannot know the answer
     will be a redirect; REFUNDED_REDIRECT_ENDPOINTS says which ones give the
-    token back, and so does Werkzeug's own trailing-slash 308: the router
-    raises it before any view runs (so `request.endpoint` is None), and it
-    reads nothing. A refused or denied request never gets here as a redirect
+    token back, and so do the router's own 308s (a missing trailing slash,
+    or a doubled slash folded by `merge_slashes`): Werkzeug raises them
+    before any view runs (so `request.endpoint` is None), and they read
+    nothing. A refused or denied request never gets here as a redirect
     (it is the 429 or 403 itself), and `refund` ignores a rule that was
     not budgeting when it matched."""
     if (

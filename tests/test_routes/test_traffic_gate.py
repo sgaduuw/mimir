@@ -801,7 +801,12 @@ def test_permanent_redirect_does_not_spend_the_budget(
 
 @pytest.mark.parametrize(
     "legacy,target",
-    [("/alpha/2026", "/alpha/2026/"), ("/m", "/m/")],
+    [
+        ("/alpha/2026", "/alpha/2026/"),
+        ("/m", "/m/"),
+        # A doubled slash, folded by the router's merge_slashes.
+        ("/alpha//2026/", "/alpha/2026/"),
+    ],
 )
 def test_routing_slash_redirect_does_not_spend_the_budget(
     client, monkeypatch, access_lines, legacy, target
@@ -818,6 +823,8 @@ def test_routing_slash_redirect_does_not_spend_the_budget(
     assert gate._buckets[0].capacity == 1
     follow = client.get(target, headers=headers)
     assert follow.status_code != 429
+    # The one token went to the follow-up: the budget still bites.
+    assert client.get(target, headers=headers).status_code == 429
 
 
 def test_refund_is_capped_at_capacity():
