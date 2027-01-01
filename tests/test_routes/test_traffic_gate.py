@@ -748,3 +748,60 @@ def test_stale_charge_after_install_keeps_the_new_set(tmp_path):
     assert a._charge(old) is None
     assert a._rules == new
     assert a._next_refresh == due  # no extra re-read forced
+
+
+# ----- redirects ------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "legacy,code,target",
+    [
+        # A route's own canonicalising 301 (an old-style date URL).
+        ("/alpha/2026-01-5/t", 301, "/alpha/2026/01/5/t"),
+        # The bare inbox path's 308 to its dashboard.
+        ("/alpha", 308, "/alpha/"),
+    ],
+)
+def test_permanent_redirect_does_not_spend_the_budget(
+    client, monkeypatch, access_lines, tmp_path, legacy, code, target
+):
+    from tests.test_routes._helpers import _ingest_one_article
+
+    _ingest_one_article(tmp_path, "alpha", "refund@example.com")
+    # 2/min holds one token: without the refund the redirect spends it and
+    # the browser's follow-up, same headers, is refused.
+    tr.add_rule("tight", {"mode": "budget", "per_minute": 2, "sec_fetch_site": "none"})
+    gate = _install(monkeypatch)
+    headers = {"User-Agent": UA, **NAV}
+
+    r = client.get(legacy, headers=headers)
+    assert (r.status_code, r.headers.get("Location")) == (code, target)  # precondition
+    follow = client.get(target, headers=headers)
+    assert follow.status_code != 429
+    # The bucket really holds one token, so the budget still bites after.
+    assert client.get(target, headers=headers).status_code == 429
+    assert gate._buckets[0].capacity == 1
+
+    seen = [(line["status"], line["rule_action"]) for line in access_lines]
+    assert seen == [
+        (code, ADMITTED),
+        (follow.status_code, ADMITTED),
+        (429, REFUSED),
+    ]
+
+
+def test_refund_is_capped_at_capacity():
+    clock = Clock()
+    gate = _gate([_row(mode="budget", per_minute=2, sec_fetch_site="none")], clock)
+    assert gate.check(UA, NAV, "/")[1] == ADMITTED
+    gate.refund("r")
+    gate.refund("r")  # a second refund must not bank a token past capacity
+    assert gate._buckets[0].tokens == gate._buckets[0].capacity == 1
+
+
+def test_refund_into_a_reused_slot_credits_nothing(tmp_path):
+    a, _ = _stale_pair(tmp_path)
+    shared = a._shared.mem
+    before = bytes(shared)
+    a.refund("x")  # x's slot now belongs to y: y must not gain a token
+    assert bytes(shared) == before
