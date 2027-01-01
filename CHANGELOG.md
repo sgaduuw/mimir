@@ -13,7 +13,7 @@ changes, not internal refactors. Categories: **Added**,
 
 ### Fixed
 
-- A request class in budget mode no longer charges a request that is answered with a permanent redirect (301 or 308), such as an old-style date URL or a bare inbox path. Its token is given back after the response, so a browser following the redirect pays once, for the page it lands on, instead of twice. With a low budget the follow-up used to be refused 429, even though the redirect itself had been admitted. The page behind the redirect is still charged, so the budget still holds for every page served. Temporary redirects are charged as before. No migration, no config.
+- A request class in budget mode gives its token back when the request is answered with a permanent redirect that needs no database read: an old-style date URL (`/<inbox>/YYYY-MM-N`, with or without `/t`) and `/favicon.ico`. A browser follows a redirect with the same headers, so with a low budget the page it led to used to be refused 429 even though the redirect had been admitted. The page behind the redirect is still charged. Redirects that look something up (Message-ID lookups, case or inbox canonicalisation, the bare inbox path) stay charged, so a client that never follows them still gets no free lookups. A declared crawler's budget is unchanged. No migration, no config.
 
 ## [5.20.0], 2026-12-31
 

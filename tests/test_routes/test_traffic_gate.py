@@ -20,6 +20,7 @@ from mimir.web.traffic_gate import (
     DENIED,
     HOMEPAGE_LINK_ENDPOINTS,
     OBSERVED,
+    REFUNDED_REDIRECT_ENDPOINTS,
     REFUSED,
     TrafficGate,
     _refers_to_home,
@@ -46,6 +47,12 @@ def _row(id=1, name="r", slot=0, mode="observe", per_minute=None, **match):
     return SimpleNamespace(
         id=id, name=name, slot=slot, created_at=WALL - 10, updated_at=WALL, **fields
     )
+
+
+def _v(gate, *args):
+    """`check` as (rule name, action), for comparing against literals."""
+    v = gate.check(*args)
+    return None if v is None else (v[0].name, v[1])
 
 
 def _gate(rows, clock=None, path=None, refresh=30, **kw):
@@ -414,8 +421,8 @@ def test_modes_and_first_match_wins():
             _row(2, "block", 1, mode="deny", sec_fetch_site="none"),
         ]
     )
-    assert gate.check(UA, NAV, "/w/x") == ("watch", OBSERVED)
-    assert gate.check(UA, NAV, "/other") == ("block", DENIED)
+    assert _v(gate, UA, NAV, "/w/x") == ("watch", OBSERVED)
+    assert _v(gate, UA, NAV, "/other") == ("block", DENIED)
     assert gate.check(UA, {}, "/other") is None
 
 
@@ -425,7 +432,7 @@ def test_inactive_rules_do_not_apply():
     retired = _row(2, "old", 1, sec_fetch_site="none", disable_at=WALL)
     later = _row(3, "live", 2, sec_fetch_site="none", disable_at=WALL + 1)
     gate = _gate([disabled, retired, later])
-    assert gate.check(UA, NAV, "/") == ("live", OBSERVED)
+    assert _v(gate, UA, NAV, "/") == ("live", OBSERVED)
 
 
 def test_budget_refuses_past_rate_and_refills():
@@ -453,13 +460,13 @@ def test_disabled_gate_never_reads_rules():
 def test_refresh_picks_up_edits_and_keeps_last_good_set(caplog):
     clock = Clock()
     gate = _gate([_row(sec_fetch_site="none")], clock)
-    assert gate.check(UA, NAV, "/") == ("r", OBSERVED)
+    assert _v(gate, UA, NAV, "/") == ("r", OBSERVED)
 
     gate.rows["rows"] = [_row(mode="deny", sec_fetch_site="none")]
     clock.now += 29
-    assert gate.check(UA, NAV, "/") == ("r", OBSERVED)  # not yet re-read
+    assert _v(gate, UA, NAV, "/") == ("r", OBSERVED)  # not yet re-read
     clock.now += 1
-    assert gate.check(UA, NAV, "/") == ("r", DENIED)
+    assert _v(gate, UA, NAV, "/") == ("r", DENIED)
 
     def broken():
         raise RuntimeError("database is locked")
@@ -467,7 +474,7 @@ def test_refresh_picks_up_edits_and_keeps_last_good_set(caplog):
     gate._loader = broken
     clock.now += 30
     with caplog.at_level(logging.WARNING, "mimir.web.traffic_gate"):
-        assert gate.check(UA, NAV, "/") == ("r", DENIED)
+        assert _v(gate, UA, NAV, "/") == ("r", DENIED)
     assert any("refresh failed" in r.getMessage() for r in caplog.records)
 
 
@@ -681,7 +688,7 @@ def test_stale_worker_charges_nothing_into_a_reused_slot(tmp_path):
     a.rows["rows"] = y  # what that re-read finds in the real table
     for _ in range(10):
         assert a.check(UA, NAV, "/") is None  # X's class matches no rule now
-    assert b.check(UA, {}, "/y/p") == ("y", ADMITTED)
+    assert _v(b, UA, {}, "/y/p") == ("y", ADMITTED)
     assert b._buckets[0].tokens >= b._buckets[0].capacity - 1
 
 
@@ -722,7 +729,7 @@ def test_stale_budget_rule_does_not_hide_a_later_deny(tmp_path):
     a, _ = _stale_pair(tmp_path, extra=(z,))
     assert a._rules[0].name == "x" and a._rules[1].matches(UA, NAV, "/")
     a._loader = lambda: (_ for _ in ()).throw(RuntimeError("down"))
-    assert a.check(UA, NAV, "/") == ("z", DENIED)
+    assert _v(a, UA, NAV, "/") == ("z", DENIED)
 
 
 def test_unbudgeted_rule_does_not_hide_a_later_deny(tmp_path, caplog):
@@ -732,7 +739,7 @@ def test_unbudgeted_rule_does_not_hide_a_later_deny(tmp_path, caplog):
     ]
     gate = _gate(rows, path=str(tmp_path / "r"))
     with caplog.at_level(logging.WARNING, "mimir.web.traffic_gate"):
-        assert gate.check(UA, NAV, "/") == ("z", DENIED)
+        assert _v(gate, UA, NAV, "/") == ("z", DENIED)
     assert any("not budgeted" in r.getMessage() for r in caplog.records)
 
 
@@ -758,8 +765,8 @@ def test_stale_charge_after_install_keeps_the_new_set(tmp_path):
     [
         # A route's own canonicalising 301 (an old-style date URL).
         ("/alpha/2026-01-5/t", 301, "/alpha/2026/01/5/t"),
-        # The bare inbox path's 308 to its dashboard.
-        ("/alpha", 308, "/alpha/"),
+        # The favicon's 301 to the SVG icon.
+        ("/favicon.ico", 301, "/favicon.svg"),
     ],
 )
 def test_permanent_redirect_does_not_spend_the_budget(
@@ -793,9 +800,10 @@ def test_permanent_redirect_does_not_spend_the_budget(
 def test_refund_is_capped_at_capacity():
     clock = Clock()
     gate = _gate([_row(mode="budget", per_minute=2, sec_fetch_site="none")], clock)
-    assert gate.check(UA, NAV, "/")[1] == ADMITTED
-    gate.refund("r")
-    gate.refund("r")  # a second refund must not bank a token past capacity
+    rule, action = gate.check(UA, NAV, "/")
+    assert action == ADMITTED
+    gate.refund(rule)
+    gate.refund(rule)  # a second refund must not bank a token past capacity
     assert gate._buckets[0].tokens == gate._buckets[0].capacity == 1
 
 
@@ -806,8 +814,84 @@ def test_refund_into_a_reused_slot_credits_nothing(tmp_path):
         clock,
         str(tmp_path / "rules"),
     )
-    assert y.check(UA, {}, "/y/p") == ("y", ADMITTED)
+    assert _v(y, UA, {}, "/y/p") == ("y", ADMITTED)
     spent = y._buckets[0].tokens
     assert spent < y._buckets[0].capacity  # precondition: room to gain one
-    a.refund("x")  # x's slot now belongs to y: y must not gain a token
+    a.refund(a._rules[0])  # x's slot now belongs to y: y must not gain a token
     assert y._buckets[0].tokens == spent
+
+
+@pytest.mark.parametrize(
+    "path,code",
+    [
+        ("/m/loop@example.com", 301),  # a Message-ID lookup
+        ("/alpha", 308),  # the bare inbox path checks the inbox exists
+    ],
+)
+def test_lookup_redirect_loop_is_still_budgeted(
+    client, monkeypatch, tmp_path, path, code
+):
+    from tests.test_routes._helpers import _ingest_one_article
+
+    _ingest_one_article(tmp_path, "alpha", "loop@example.com")
+    tr.add_rule("tight", {"mode": "budget", "per_minute": 2, "sec_fetch_site": "none"})
+    _install(monkeypatch)
+    headers = {"User-Agent": UA, **NAV}
+    codes = [client.get(path, headers=headers).status_code for _ in range(5)]
+    assert codes[0] == code  # precondition: a redirect that reads the database
+    assert 429 in codes, codes
+
+
+def test_refunded_redirect_endpoints_all_exist(client):
+    names = {r.endpoint for r in client.application.url_map.iter_rules()}
+    assert REFUNDED_REDIRECT_ENDPOINTS <= names, REFUNDED_REDIRECT_ENDPOINTS - names
+
+
+def test_refund_after_same_name_recreate_credits_nothing():
+    clock = Clock()
+    gate = _gate(
+        [_row(1, "r", 0, mode="budget", per_minute=60, sec_fetch_site="none")], clock
+    )
+    old, action = gate.check(UA, NAV, "/")
+    assert (old.name, action) == ("r", ADMITTED)
+    new = _row(2, "r", 1, mode="budget", per_minute=60, sec_fetch_site="none")
+    new.created_at = WALL - 5
+    gate.rows["rows"] = [new]
+    gate._refresh()
+    assert _v(gate, UA, NAV, "/") == ("r", ADMITTED)
+    spent = gate._buckets[1].tokens
+    assert spent < gate._buckets[1].capacity  # precondition
+    gate.refund(old)
+    assert gate._buckets[1].tokens == spent
+
+
+def test_observed_request_refund_credits_nothing():
+    clock = Clock()
+    gate = _gate(
+        [_row(1, "r", 0, mode="budget", per_minute=60, sec_fetch_site="none")], clock
+    )
+    gate.check(UA, NAV, "/")
+    gate.rows["rows"] = [_row(1, "r", 0, mode="observe", sec_fetch_site="none")]
+    gate._refresh()
+    observed, action = gate.check(UA, NAV, "/")
+    assert (observed.name, action) == ("r", OBSERVED)
+    gate.rows["rows"] = [
+        _row(1, "r", 0, mode="budget", per_minute=60, sec_fetch_site="none")
+    ]
+    gate._refresh()
+    spent = gate._buckets[0].tokens
+    assert spent < gate._buckets[0].capacity  # precondition
+    gate.refund(observed)
+    assert gate._buckets[0].tokens == spent
+
+
+def test_refunded_endpoint_refunds_only_its_redirect(client, monkeypatch):
+    # The same endpoint answers 404 for a month that does not exist: only
+    # the redirect gives the token back.
+    tr.add_rule("tight", {"mode": "budget", "per_minute": 2, "sec_fetch_site": "none"})
+    _install(monkeypatch)
+    headers = {"User-Agent": UA, **NAV}
+    codes = [
+        client.get("/alpha/2026-13-5/t", headers=headers).status_code for _ in range(2)
+    ]
+    assert codes == [404, 429]

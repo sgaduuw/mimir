@@ -67,6 +67,21 @@ HOMEPAGE_LINK_ENDPOINTS = frozenset(
 )
 
 
+# Endpoints whose permanent redirect gives the budget token back. A browser
+# follows a redirect with the same headers, so the target matches the same
+# rule and a one-token budget would refuse the page the admitted redirect
+# pointed at. Listed by name rather than refunding every 301 or 308: each
+# of these answers without reading the database, so a client that never
+# follows still gets nothing for free. A redirect that looks something up
+# (a Message-ID, a case-folded name, a wrong-inbox canonical) stays charged.
+REFUNDED_REDIRECT_ENDPOINTS = frozenset(
+    {
+        "web.favicon_ico",
+        "web.hyphen_date_redirect",
+    }
+)
+
+
 @dataclass(frozen=True)
 class _Rule:
     id: int
@@ -341,9 +356,10 @@ class TrafficGate:
         path: str,
         query: str = "",
         endpoint: str | None = None,
-    ) -> tuple[str, str] | None:
-        """`(rule name, action)` for the first matching active rule, or
-        None. A budget rule that admits the request charges its bucket.
+    ) -> tuple[_Rule, str] | None:
+        """`(rule, action)` for the first matching active rule, or None. A
+        budget rule that admits the request charges its bucket; the rule is
+        returned whole so `refund` credits exactly the bucket charged.
         `endpoint` is Flask's; None (no route, a 404) is not linked from
         the front page."""
         if not self.enabled:
@@ -360,26 +376,27 @@ class TrafficGate:
             if not rule.matches(ua, headers, path, self_ref, origin_ref):
                 continue
             if rule.mode == "observe":
-                return rule.name, OBSERVED
+                return rule, OBSERVED
             if rule.mode == "deny":
-                return rule.name, DENIED
+                return rule, DENIED
             action = self._charge(rule)
             if action is not None:
-                return rule.name, action
+                return rule, action
         return None
 
-    def refund(self, name: str) -> None:
-        """Give back the token `check` took for rule `name`. The hook calls
-        it when the admitted request was answered with a permanent redirect:
-        the browser follows with the same headers, so the follow-up matches
-        the same rule and a one-token budget would refuse the page the
-        redirect pointed at. The target still pays, so the budget holds for
-        every page served. Nothing happens when this worker no longer holds
-        the rule, or its slot has passed to a newer rule."""
+    def refund(self, rule: _Rule) -> None:
+        """Give back the token `check` took for `rule` (see
+        REFUNDED_REDIRECT_ENDPOINTS). Keyed by the rule object `check`
+        returned, not its name, because a refresh in between can hand the
+        name to a new rule in another slot. Nothing happens for a rule that
+        was not in budget mode when it matched (it took no token), when
+        this worker has no bucket for the slot, or when the slot has passed
+        to a newer owner."""
+        if rule.mode != "budget":
+            return
         with self._lock:
-            rule = next((r for r in self._rules if r.name == name), None)
-            bucket = None if rule is None else self._buckets.get(rule.slot)
-            if rule is None or bucket is None:
+            bucket = self._buckets.get(rule.slot)
+            if bucket is None:
                 return
             shared = self._shared
             assert shared is not None

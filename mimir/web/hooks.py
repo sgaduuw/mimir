@@ -25,7 +25,12 @@ from mimir.config import settings
 from mimir.web._blueprint import bp_web
 from mimir.web.crawler_budget import EXEMPT_ENDPOINTS, CrawlerBudget
 from mimir.web.routes.static_meta import OG_IMAGE_ALT
-from mimir.web.traffic_gate import DENIED, REFUSED, TrafficGate
+from mimir.web.traffic_gate import (
+    DENIED,
+    REFUNDED_REDIRECT_ENDPOINTS,
+    REFUSED,
+    TrafficGate,
+)
 from mimir.web.urls import _site_base
 
 
@@ -291,7 +296,8 @@ def _crawler_budget_gate():
     verdict = _traffic_gate.check(ua, h, request.path, query, request.endpoint)
     if verdict is None:
         return None
-    g._traffic_rule, action = verdict
+    g._traffic_matched, action = verdict
+    g._traffic_rule = g._traffic_matched.name
     g._traffic_action = action
     if action == DENIED:
         return _refusal(403, "Forbidden\n")
@@ -303,13 +309,16 @@ def _crawler_budget_gate():
 @bp_web.after_app_request
 def _refund_permanent_redirect(response):
     """The gate charges before the view runs, so it cannot know the answer
-    will be a redirect. 301 and 308 only: these canonicalise an address,
-    and the follow-up is the page itself. A temporary redirect is not
-    refunded, so a future one that does real work cannot loop for free."""
-    # Only an admitted request reaches a view: a refusal or denial is the
-    # 429 or 403 itself, and an observe rule has no bucket to refund.
-    if response.status_code in (301, 308) and g.get("_traffic_rule"):
-        _traffic_gate.refund(g._traffic_rule)
+    will be a redirect; REFUNDED_REDIRECT_ENDPOINTS says which ones give the
+    token back. A refused or denied request never gets here as a redirect
+    (it is the 429 or 403 itself), and `refund` ignores a rule that was
+    not budgeting when it matched."""
+    if (
+        response.status_code in (301, 308)
+        and request.endpoint in REFUNDED_REDIRECT_ENDPOINTS
+        and g.get("_traffic_matched") is not None
+    ):
+        _traffic_gate.refund(g._traffic_matched)
     return response
 
 
