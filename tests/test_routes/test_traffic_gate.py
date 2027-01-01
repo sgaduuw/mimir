@@ -760,21 +760,27 @@ def test_stale_charge_after_install_keeps_the_new_set(tmp_path):
 # ----- redirects ------------------------------------------------------------
 
 
+def _legacy_message(tmp_path):
+    from tests.test_routes._helpers import _ingest_one_article
+
+    _, url = _ingest_one_article(tmp_path, "alpha", "refund@example.com")
+    inbox, year, month, article = url.strip("/").split("/")
+    return f"/{inbox}/{year}-{int(month)}-{article}", 301, url
+
+
 @pytest.mark.parametrize(
-    "legacy,code,target",
+    "case",
     [
         # A route's own canonicalising 301 (an old-style date URL).
-        ("/alpha/2026-01-5/t", 301, "/alpha/2026/01/5/t"),
+        _legacy_message,
         # The favicon's 301 to the SVG icon.
-        ("/favicon.ico", 301, "/favicon.svg"),
+        lambda _: ("/favicon.ico", 301, "/favicon.svg"),
     ],
 )
 def test_permanent_redirect_does_not_spend_the_budget(
-    client, monkeypatch, access_lines, tmp_path, legacy, code, target
+    client, monkeypatch, access_lines, tmp_path, case
 ):
-    from tests.test_routes._helpers import _ingest_one_article
-
-    _ingest_one_article(tmp_path, "alpha", "refund@example.com")
+    legacy, code, target = case(tmp_path)
     # 2/min holds one token: without the refund the redirect spends it and
     # the browser's follow-up, same headers, is refused.
     tr.add_rule("tight", {"mode": "budget", "per_minute": 2, "sec_fetch_site": "none"})
@@ -783,18 +789,35 @@ def test_permanent_redirect_does_not_spend_the_budget(
 
     r = client.get(legacy, headers=headers)
     assert (r.status_code, r.headers.get("Location")) == (code, target)  # precondition
-    follow = client.get(target, headers=headers)
-    assert follow.status_code != 429
+    # The page the redirect led to is served, not just "not refused".
+    assert client.get(target, headers=headers).status_code == 200
     # The bucket really holds one token, so the budget still bites after.
     assert client.get(target, headers=headers).status_code == 429
     assert gate._buckets[0].capacity == 1
 
     seen = [(line["status"], line["rule_action"]) for line in access_lines]
-    assert seen == [
-        (code, ADMITTED),
-        (follow.status_code, ADMITTED),
-        (429, REFUSED),
-    ]
+    assert seen == [(code, ADMITTED), (200, ADMITTED), (429, REFUSED)]
+
+
+@pytest.mark.parametrize(
+    "legacy,target",
+    [("/alpha/2026", "/alpha/2026/"), ("/m", "/m/")],
+)
+def test_routing_slash_redirect_does_not_spend_the_budget(
+    client, monkeypatch, access_lines, legacy, target
+):
+    # Werkzeug's own trailing-slash 308, raised while routing: no view
+    # runs, so `request.endpoint` is None and no endpoint list can name it.
+    tr.add_rule("tight", {"mode": "budget", "per_minute": 2, "sec_fetch_site": "none"})
+    gate = _install(monkeypatch)
+    headers = {"User-Agent": UA, **NAV}
+    r = client.get(legacy, headers=headers)
+    assert r.status_code == 308  # precondition: router redirect, no view
+    assert r.headers["Location"].endswith(target)
+    assert access_lines[-1]["rule_action"] == ADMITTED
+    assert gate._buckets[0].capacity == 1
+    follow = client.get(target, headers=headers)
+    assert follow.status_code != 429
 
 
 def test_refund_is_capped_at_capacity():

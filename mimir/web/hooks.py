@@ -20,6 +20,7 @@ from datetime import UTC, datetime
 from urllib.parse import unquote, urlsplit
 
 from flask import Response, g, request
+from werkzeug.routing import RequestRedirect
 
 from mimir.config import settings
 from mimir.web._blueprint import bp_web
@@ -310,12 +311,17 @@ def _crawler_budget_gate():
 def _refund_permanent_redirect(response):
     """The gate charges before the view runs, so it cannot know the answer
     will be a redirect; REFUNDED_REDIRECT_ENDPOINTS says which ones give the
-    token back. A refused or denied request never gets here as a redirect
+    token back, and so does Werkzeug's own trailing-slash 308: the router
+    raises it before any view runs (so `request.endpoint` is None), and it
+    reads nothing. A refused or denied request never gets here as a redirect
     (it is the 429 or 403 itself), and `refund` ignores a rule that was
     not budgeting when it matched."""
     if (
         response.status_code in (301, 308)
-        and request.endpoint in REFUNDED_REDIRECT_ENDPOINTS
+        and (
+            request.endpoint in REFUNDED_REDIRECT_ENDPOINTS
+            or isinstance(request.routing_exception, RequestRedirect)
+        )
         and g.get("_traffic_matched") is not None
     ):
         _traffic_gate.refund(g._traffic_matched)
