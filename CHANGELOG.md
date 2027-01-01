@@ -11,6 +11,10 @@ changes, not internal refactors. Categories: **Added**,
 
 ## [Unreleased]
 
+### Fixed
+
+- A request class in budget mode no longer charges a request that is answered with a permanent redirect (301 or 308), such as an old-style date URL or a bare inbox path. Its token is given back after the response, so a browser following the redirect pays once, for the page it lands on, instead of twice. With a low budget the follow-up used to be refused 429, even though the redirect itself had been admitted. The page behind the redirect is still charged, so the budget still holds for every page served. Temporary redirects are charged as before. No migration, no config.
+
 ## [5.20.0], 2026-12-31
 
 ### Added

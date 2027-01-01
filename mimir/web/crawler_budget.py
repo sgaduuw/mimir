@@ -410,6 +410,10 @@ class _Bucket:
         tokens, stamp = self._get()
         self._set(tokens - 1, stamp)
 
+    def give_back(self) -> None:
+        tokens, stamp = self._get()
+        self._set(min(self.capacity, tokens + 1), stamp)
+
     def refill(self, now: float) -> None:
         tokens, stamp = self._get()
         # A stamp never moves back: a clock read that lands behind one

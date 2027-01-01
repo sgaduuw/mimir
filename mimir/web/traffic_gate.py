@@ -368,6 +368,29 @@ class TrafficGate:
                 return rule.name, action
         return None
 
+    def refund(self, name: str) -> None:
+        """Give back the token `check` took for rule `name`. The hook calls
+        it when the admitted request was answered with a permanent redirect:
+        the browser follows with the same headers, so the follow-up matches
+        the same rule and a one-token budget would refuse the page the
+        redirect pointed at. The target still pays, so the budget holds for
+        every page served. Nothing happens when this worker no longer holds
+        the rule, or its slot has passed to a newer rule."""
+        with self._lock:
+            rule = next((r for r in self._rules if r.name == name), None)
+            bucket = None if rule is None else self._buckets.get(rule.slot)
+            if rule is None or bucket is None:
+                return
+            shared = self._shared
+            assert shared is not None
+            with shared.lock():
+                if _SLOT.unpack_from(shared.mem, _tag(rule.slot)) != rule.owner:
+                    return
+                # Refill first so the stamp moves on and the capacity cap
+                # applies to the refilled count, not a stale one.
+                bucket.refill(self._clock())
+                bucket.give_back()
+
     def _charge(self, rule: _Rule) -> str | None:
         """ADMITTED or REFUSED from the rule's bucket; None when the rule
         has no bucket here (out of range, warned at install) or this

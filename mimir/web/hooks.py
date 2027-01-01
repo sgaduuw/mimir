@@ -301,6 +301,19 @@ def _crawler_budget_gate():
 
 
 @bp_web.after_app_request
+def _refund_permanent_redirect(response):
+    """The gate charges before the view runs, so it cannot know the answer
+    will be a redirect. 301 and 308 only: these canonicalise an address,
+    and the follow-up is the page itself. A temporary redirect is not
+    refunded, so a future one that does real work cannot loop for free."""
+    # Only an admitted request reaches a view: a refusal or denial is the
+    # 429 or 403 itself, and an observe rule has no bucket to refund.
+    if response.status_code in (301, 308) and g.get("_traffic_rule"):
+        _traffic_gate.refund(g._traffic_rule)
+    return response
+
+
+@bp_web.after_app_request
 def _add_cache_headers(response):
     # 200 OK and 301/302 redirects (Message-ID lookup) are cacheable;
     # 304 Not Modified (web.message conditional revalidation) must

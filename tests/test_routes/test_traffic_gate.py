@@ -800,8 +800,14 @@ def test_refund_is_capped_at_capacity():
 
 
 def test_refund_into_a_reused_slot_credits_nothing(tmp_path):
-    a, _ = _stale_pair(tmp_path)
-    shared = a._shared.mem
-    before = bytes(shared)
+    a, clock = _stale_pair(tmp_path)
+    y = _gate(
+        [_row(2, "y", 0, mode="budget", per_minute=60, path_prefix="/y/")],
+        clock,
+        str(tmp_path / "rules"),
+    )
+    assert y.check(UA, {}, "/y/p") == ("y", ADMITTED)
+    spent = y._buckets[0].tokens
+    assert spent < y._buckets[0].capacity  # precondition: room to gain one
     a.refund("x")  # x's slot now belongs to y: y must not gain a token
-    assert bytes(shared) == before
+    assert y._buckets[0].tokens == spent
