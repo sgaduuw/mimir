@@ -67,6 +67,21 @@ HOMEPAGE_LINK_ENDPOINTS = frozenset(
 )
 
 
+# Endpoints whose permanent redirect gives the budget token back. A browser
+# follows a redirect with the same headers, so the target matches the same
+# rule and a one-token budget would refuse the page the admitted redirect
+# pointed at. Listed by name rather than refunding every 301 or 308: each
+# of these answers without reading the database, so a client that never
+# follows still gets nothing for free. A redirect that looks something up
+# (a Message-ID, a case-folded name, a wrong-inbox canonical) stays charged.
+REFUNDED_REDIRECT_ENDPOINTS = frozenset(
+    {
+        "web.favicon_ico",
+        "web.hyphen_date_redirect",
+    }
+)
+
+
 @dataclass(frozen=True)
 class _Rule:
     id: int
@@ -341,9 +356,10 @@ class TrafficGate:
         path: str,
         query: str = "",
         endpoint: str | None = None,
-    ) -> tuple[str, str] | None:
-        """`(rule name, action)` for the first matching active rule, or
-        None. A budget rule that admits the request charges its bucket.
+    ) -> tuple[_Rule, str] | None:
+        """`(rule, action)` for the first matching active rule, or None. A
+        budget rule that admits the request charges its bucket; the rule is
+        returned whole so `refund` credits exactly the bucket charged.
         `endpoint` is Flask's; None (no route, a 404) is not linked from
         the front page."""
         if not self.enabled:
@@ -360,13 +376,37 @@ class TrafficGate:
             if not rule.matches(ua, headers, path, self_ref, origin_ref):
                 continue
             if rule.mode == "observe":
-                return rule.name, OBSERVED
+                return rule, OBSERVED
             if rule.mode == "deny":
-                return rule.name, DENIED
+                return rule, DENIED
             action = self._charge(rule)
             if action is not None:
-                return rule.name, action
+                return rule, action
         return None
+
+    def refund(self, rule: _Rule) -> None:
+        """Give back the token `check` took for `rule` (see
+        REFUNDED_REDIRECT_ENDPOINTS). Keyed by the rule object `check`
+        returned, not its name, because a refresh in between can hand the
+        name to a new rule in another slot. Nothing happens for a rule that
+        was not in budget mode when it matched (it took no token), when
+        this worker has no bucket for the slot, or when the slot has passed
+        to a newer owner."""
+        if rule.mode != "budget":
+            return
+        with self._lock:
+            bucket = self._buckets.get(rule.slot)
+            if bucket is None:
+                return
+            shared = self._shared
+            assert shared is not None
+            with shared.lock():
+                if _SLOT.unpack_from(shared.mem, _tag(rule.slot)) != rule.owner:
+                    return
+                # Refill first so the stamp moves on and the capacity cap
+                # applies to the refilled count, not a stale one.
+                bucket.refill(self._clock())
+                bucket.give_back()
 
     def _charge(self, rule: _Rule) -> str | None:
         """ADMITTED or REFUSED from the rule's bucket; None when the rule
