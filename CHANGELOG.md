@@ -11,6 +11,8 @@ changes, not internal refactors. Categories: **Added**,
 
 ## [Unreleased]
 
+## [5.20.1], 2027-01-02
+
 ### Fixed
 
 - A request class in budget mode gives its token back when the request is answered with a permanent redirect that needs no database read: an old-style date URL (`/<inbox>/YYYY-MM-N`, with or without `/t`), `/favicon.ico`, and the router's own 308s (a year or month URL typed without its trailing slash, `/m`, or a URL with a doubled slash). A browser follows a redirect with the same headers, so with a low budget the page it led to used to be refused 429 even though the redirect had been admitted. The page behind the redirect is still charged. Redirects that look something up (Message-ID lookups, case or inbox canonicalisation, the bare inbox path) stay charged, so a client that never follows them still gets no free lookups. A declared crawler's budget is unchanged. No migration, no config.
@@ -7098,7 +7100,7 @@ indexer line (post-rewrite from the early NNTP/mongo prototype).
 - `git clone` argv hardened against manifest-driven injection.
 - Pinned CDN assets with SRI hashes.
 
-[Unreleased]: https://github.com/sgaduuw/mimir/compare/v5.20.0...HEAD
+[Unreleased]: https://github.com/sgaduuw/mimir/compare/v5.20.1...HEAD
 [3.11.1]: https://github.com/sgaduuw/mimir/releases/tag/v3.11.1
 [3.11.0]: https://github.com/sgaduuw/mimir/releases/tag/v3.11.0
 [3.10.1]: https://github.com/sgaduuw/mimir/releases/tag/v3.10.1
